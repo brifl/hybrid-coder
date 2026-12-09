@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "id": "vibe-executor-report",
+  "checkpoint": "001",
+  "depends_on": [],
+  "target": {
+    "repository": "brifl/coding-agent-orchestration",
+    "base_commit": "1a68f8fcaaf5a322a899e43cf3d85f4690a2a455"
+  },
+  "objective": "Record exactly one unambiguous VIBE executor report from standard output while preserving diagnostics and existing validation.",
+  "acceptance": [
+    {
+      "id": "A1",
+      "requirement": "A zero-exit executor with exactly one valid stdout result line records that report. Trim surrounding whitespace. Ignore ordinary logs and markers embedded inside log text."
+    },
+    {
+      "id": "A2",
+      "requirement": "Keep diagnostics visible on stderr. Stderr cannot supply a report or override a stdout report."
+    },
+    {
+      "id": "A3",
+      "requirement": "Reject zero or multiple stdout lines starting with LOOP_RESULT: after trimming. Count all prefixed lines, including identical or malformed ones. Leave the previous receipt intact on failure."
+    },
+    {
+      "id": "A4",
+      "requirement": "Preserve nonzero exit handling, the missing-result diagnostic and the existing agentctl validation of an invalid single report. Failures must exit 2 without a traceback or a change to the previous receipt."
+    },
+    {
+      "id": "A5",
+      "requirement": "Retain the eight original runner behaviors exercised by the pinned regression suite."
+    }
+  ],
+  "non_goals": [
+    "Change the VIBE report schema or agentctl validation",
+    "Modify the live controller, published source, prompt catalog, tests or dependencies",
+    "Redesign process isolation, sandboxing or the VIBE workflow"
+  ],
+  "context": [
+    ".codex/skills/vibe-run/scripts/vibe_run.py"
+  ],
+  "write_paths": [
+    ".codex/skills/vibe-run/scripts/vibe_run.py"
+  ],
+  "checks": [
+    {
+      "id": "vibe-001-original",
+      "covers": [
+        "A5"
+      ]
+    },
+    {
+      "id": "vibe-001-contract",
+      "covers": [
+        "A1",
+        "A2",
+        "A3",
+        "A4"
+      ]
+    }
+  ],
+  "limits": {
+    "candidate_submissions": 3,
+    "elapsed_seconds": 600,
+    "automatic_frontier_requests": 0
+  },
+  "review": "targeted"
+}
