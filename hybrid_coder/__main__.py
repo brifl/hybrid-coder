@@ -1,0 +1,125 @@
+"""Run or demonstrate the offline Project 001 controller."""
+
+import argparse
+from contextlib import closing
+import json
+import os
+from pathlib import Path
+import signal
+import sqlite3
+import subprocess
+import sys
+
+from .controller import trial
+from .project001 import CHECKS, PROJECT, SCRIPTS
+from .workspace import snapshot, tree_hash
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def scores(record, stage):
+    return tuple(record["checks"][stage].get(check, {}).get("passed") for check in CHECKS)
+
+
+def expect_review(record):
+    require(scores(record, "baseline") == (8, 5), "Expected the pinned 8/8 and 5/10 baseline.")
+    require(record["state"] == "IN_REVIEW" and scores(record, "candidate") == (8, 10),
+            "Expected the scripted 8/8 and 10/10 repair to reach review.")
+
+
+def demo(manifest, source_repo, root):
+    ordinary = trial(manifest, source_repo, root / "repair", "ordinary", "repair")
+    expect_review(ordinary)
+    print("Original target: 8/8 original, 5/10 contract", flush=True)
+    print("Scripted repair: 8/8 original, 10/10 contract, IN_REVIEW", flush=True)
+    for script, outcome in (("malformed", "rejected"), ("out-of-scope", "rejected"), ("blocked", "worker_blocked")):
+        run_dir = root / script
+        record = trial(manifest, source_repo, run_dir, "ordinary", script)
+        original = record["input"]["tree_sha256"]
+        require(record["outcome"] == outcome and record["candidate_sha256"] == original
+                and tree_hash(snapshot(run_dir / "base")) == original and not (run_dir / "candidate").exists()
+                and not record["checks"]["candidate"], f"Expected {script} to leave the candidate intact.")
+        print(f"{script}: {record['state']}, candidate intact", flush=True)
+
+    run_dir = root / "interrupted"
+    command = [sys.executable, "-B", "-m", "hybrid_coder", "run", "--manifest", str(manifest),
+               "--source-repo", str(source_repo), "--run-dir", str(run_dir), "--condition", "guided", "--script", "repair"]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as process:
+        interrupted = False
+        for line in process.stdout:
+            if line.strip() == "Checking candidate vibe-001-contract":
+                process.send_signal(signal.SIGINT)
+                interrupted = True
+            print(line, end="", flush=True)
+        require(process.wait() == (130 if interrupted else 0), "Unexpected exit from the interruption trial.")
+
+    with closing(sqlite3.connect(run_dir / "record.sqlite3")) as database:
+        before = json.loads(database.execute("SELECT data FROM trial WHERE id = 1").fetchone()[0])
+    if interrupted:
+        require(before["state"] == "CHECKING" and scores(before, "baseline") == (8, 5)
+                and list(before["checks"]["candidate"]) == ["vibe-001-original"]
+                and before["attempts"][-1]["status"] == "interrupted", "Interruption lost a completed receipt.")
+    resumed = trial(manifest, source_repo, run_dir, "guided", "repair")
+    expect_review(resumed)
+    expected_attempts = [
+        ("baseline", "vibe-001-original", "passed"), ("baseline", "vibe-001-contract", "failed"),
+        ("candidate", "vibe-001-original", "passed"), ("candidate", "vibe-001-contract", "interrupted"),
+        ("candidate", "vibe-001-contract", "passed"),
+    ]
+    actual = [(a["stage"], a["check"], a["status"]) for a in resumed["attempts"]]
+    require(resumed["submissions"] == 1 and actual == expected_attempts,
+            "Recovery repeated work beyond the interrupted check.")
+    require(before["checks"]["baseline"] == resumed["checks"]["baseline"]
+            and before["checks"]["candidate"]["vibe-001-original"] == resumed["checks"]["candidate"]["vibe-001-original"],
+            "Recovery changed a completed receipt.")
+    require(ordinary["input"]["context_sha256"] == resumed["input"]["context_sha256"]
+            and ordinary["input"]["prompt_sha256"] != resumed["input"]["prompt_sha256"],
+            "Expected matched source and different prompt inputs.")
+    repeated = trial(manifest, source_repo, run_dir, "guided", "repair")
+    require(repeated == resumed, "Replaying a verified trial changed its record.")
+    print("Resumed: 8/8 original, 10/10 contract, IN_REVIEW. Only the interrupted suite retried.")
+    print(f"Replay reused all receipts. Reports in {root.resolve()}")
+
+
+def interrupt(_signum, _frame):
+    raise KeyboardInterrupt
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("run", help="Start or resume one trial.")
+    run.add_argument("--run-dir", required=True, type=Path)
+    run.add_argument("--condition", choices=("ordinary", "guided"), default="ordinary")
+    run.add_argument("--script", choices=SCRIPTS, default="repair")
+    demonstration = commands.add_parser("demo", help="Run the M1 exit test with scripted controls.")
+    demonstration.add_argument("--run-root", required=True, type=Path)
+    for command in (run, demonstration):
+        command.add_argument("--source-repo", required=True, type=Path, help="Local Git repository with the pinned commit.")
+        command.add_argument("--manifest", type=Path, default=PROJECT / "task.json")
+    args = parser.parse_args()
+    signal.signal(signal.SIGTERM, interrupt)
+    try:
+        if args.command == "demo":
+            demo(args.manifest, args.source_repo, args.run_root)
+            return 0
+        record = trial(args.manifest, args.source_repo, args.run_dir, args.condition, args.script)
+        print(f"{record['state']} · {args.run_dir.resolve() / 'report.md'}", flush=True)
+        if record["state"] == "IN_REVIEW":
+            return 0
+        return 2 if record["outcome"] in ("timeout", "verifier_error", "source_error") else 1
+    except KeyboardInterrupt:
+        print("Interrupted. Repeat the run command with the same inputs to resume.", file=sys.stderr)
+        return 130
+    except (OSError, ValueError, sqlite3.Error, RecursionError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    if sys.version_info < (3, 11) or os.name != "posix":
+        raise SystemExit("Use Python 3.11+ on Linux or WSL2.")
+    raise SystemExit(main())

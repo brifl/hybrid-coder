@@ -41,7 +41,7 @@ printf 'Verifier exit code: %s\n' "$status"
 
 **An unchanged baseline should exit 1.** Expect the original eight checks to pass, then five failures among ten new checks. Exit 0 means both suites passed. An error, skipped check, missing summary, changed test count, interrupted run or missing input makes the trial invalid. Inspect both summaries. An exit code alone cannot establish a score.
 
-The verifier runs the pinned upstream test functions with fresh temporary directories and checks the original test file's SHA-256. The ten additional cases use synthetic child processes, the real runner, the real dispatcher and temporary state. Scope and input integrity are separate review steps until the controller enforces them in M1.
+The verifier runs the pinned upstream test functions with fresh temporary directories and checks the original test file's SHA-256. The ten additional cases use synthetic child processes, the real runner, the real dispatcher and temporary state. The [M1 controller](../../README.md#m1-offline-demo) checks scope and input integrity and records the two verifier groups separately.
 
 ## What has been observed
 
@@ -64,9 +64,7 @@ The original failed the stderr override, stderr-only result, distinct duplicates
 
 ### Shared response instruction
 
-Append this instruction identically in both conditions. The controller's [edit format](../../docs/work-contract.md) is proposed. Until the controller exists, the comparison can be conducted manually in isolated copies.
-
-> Return only a JSON object. For a change, use `{"kind":"edit","edits":[{"path":"<target path>","before":"<unique existing text>","after":"<replacement text>"}]}`. All edits refer to the same supplied version and must not overlap. If blocked, return `{"kind":"blocked","reason":"<specific obstacle>","question":"<missing decision>"}`. Never emit an executor report or a shell command.
+Append the [shared response instruction](response.md) identically in both conditions. The M1 controller uses the [work contract edit format](../../docs/work-contract.md) for its scripted controls.
 
 ### Record every trial
 

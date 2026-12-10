@@ -1,0 +1,1 @@
+Return only a JSON object. For a change, use `{"kind":"edit","edits":[{"path":"<target path>","before":"<unique existing text>","after":"<replacement text>"}]}`. All edits refer to the same supplied version and must not overlap. If blocked, return `{"kind":"blocked","reason":"<specific obstacle>","question":"<missing decision>"}`. Never emit an executor report or a shell command.

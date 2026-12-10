@@ -8,6 +8,7 @@ disposable environment without credentials or network access. The temporary
 directory keeps fixture state separate. It is not a security sandbox.
 """
 
+import argparse
 import hashlib
 import json
 import os
@@ -25,6 +26,7 @@ TOOLS = ROOT / "tools"
 CATALOG = ROOT / "prompts/template_prompts.md"
 UPSTREAM = ROOT / "tests/workflow/test_vibe_run.py"
 UPSTREAM_SHA256 = "44ad702f7b5ed61146fd960d6d62084595429f933e393d33ce6be31b8f083ffd"
+GROUPS = {"vibe-001-original": "Original runner", "vibe-001-contract": "Proposed contract"}
 STATE = "# STATE\n\n## Current focus\n- Stage: 2\n- Checkpoint: 2.1\n- Status: IN_PROGRESS\n"
 PLAN = """# PLAN
 
@@ -158,6 +160,9 @@ def original_tests():
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--group", choices=GROUPS, help="Run one suite and emit its counts as JSON.")
+    group = parser.parse_args().group
     if os.name != "posix" or not __debug__:
         raise SystemExit("Use Linux or WSL with Python assertions enabled.")
     for path in (RUNNER, TOOLS / "agentctl.py", TOOLS / "prompt_catalog.py", CATALOG, UPSTREAM):
@@ -166,15 +171,26 @@ def main():
     with tempfile.TemporaryDirectory(prefix="vibe-home-") as home:
         os.environ.clear()
         os.environ.update(HOME=home, PATH=os.defpath, PYTHONDONTWRITEBYTECODE="1", PYTHONUTF8="1")
-        original = original_tests()
-        proposed = unittest.defaultTestLoader.loadTestsFromTestCase(ExecutorHandoff)
+        suites = {
+            "vibe-001-original": original_tests,
+            "vibe-001-contract": lambda: unittest.defaultTestLoader.loadTestsFromTestCase(ExecutorHandoff),
+        }
         results = []
-        for label, suite in (("Original runner", original), ("Proposed contract", proposed)):
-            print(label, file=sys.stderr, flush=True)
-            results.append(unittest.TextTestRunner(verbosity=2).run(suite))
-        if any(r.errors or r.skipped for r in results):
+        for check in (group,) if group else GROUPS:
+            print(GROUPS[check], file=sys.stderr, flush=True)
+            result = unittest.TextTestRunner(verbosity=2).run(suites[check]())
+            counts = {
+                "ran": result.testsRun,
+                "failed": len(result.failures),
+                "invalid": sum(map(len, (result.errors, result.skipped, result.expectedFailures,
+                                         result.unexpectedSuccesses))),
+            }
+            results.append(counts)
+            if group:
+                print(json.dumps({"group": group, **counts}), flush=True)
+        if any(result["invalid"] for result in results):
             return 2
-        return 0 if all(r.wasSuccessful() for r in results) else 1
+        return int(any(result["failed"] for result in results))
 
 
 if __name__ == "__main__":
