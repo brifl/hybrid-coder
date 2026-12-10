@@ -2,7 +2,7 @@
 
 A coding workflow for developers who want their GPU to finish routine projects while they work on something else. Start a bounded project once from VS Code. Qwen makes the approved changes, runs checks through a controller, repairs failures and returns a diff or a specific blocker. A frontier model can supply a plan or review when its judgment is worth the subscription usage.
 
-**Status · M1 offline controller.** The [first project](projects/001-vibe-handoff/README.md) runs end to end with scripted worker responses and an independent verifier. Live worker trials and preview service are later milestones.
+**Status · M2 evaluation runner.** The [first project](projects/001-vibe-handoff/README.md) runs end to end with scripted worker responses and an independent verifier. The live runner adds the frozen comparison and a three-task CSV project. Live results depend on access to the configured Qwen deployment.
 
 ## What we want to learn
 
@@ -54,5 +54,21 @@ Observed on WSL2 with Python 3.12.3 using scripted controls.
 The recovery trial used one scripted submission. It reused both baseline receipts and the completed candidate original-suite receipt. Repeating the verified trial reused all receipts. Both prompt conditions used identical source bytes.
 
 Each trial directory contains `report.md`, `record.sqlite3`, the prompt and the disposable base. A published candidate includes `candidate.diff`. For a single trial, run `python3 -B -m hybrid_coder run --help`. Repeat the same `run` command with the same run directory and inputs to resume. Use a fresh directory for a deliberate repeat. `IN_REVIEW` means the scripted candidate passed the required checks and awaits independent review.
+
+## M2 live evaluation
+
+Use the same pinned local source clone as M1, Python 3.11+, Git, Bubblewrap and `prlimit` on Linux or WSL2. Set `HYBRID_CODER_BASE_URL` and, if required, `HYBRID_CODER_API_KEY` in your WSL environment or `~/.config/hybrid-coder/settings.json`. The JSON uses those same key names. `--continue-config PATH` can also read the Qwen address from a local Continue config. The controller discovers the model ID and sends one short chat probe before releasing any target source. Use `--no-seed` for a deployment that rejects the seed parameter.
+
+```bash
+python3 -B -m hybrid_coder live-eval --source-repo ../coding-agent-orchestration --run-root "$HOME/hybrid-coder-m2"
+```
+
+The command runs five matched pairs, then the [task-list CSV exporter](projects/002-task-csv/README.md). Each Project 001 trial checks the expected baseline before submitting target code. Each task gets up to three submissions within ten minutes. The controller uses a fresh context for each call and sends the current source and first useful failure for repairs. Candidate checks run with networking disabled, read-only source and verifier mounts, and process, memory, file and time limits.
+
+Repeat the command with the same run root and settings to resume. The controller reuses durable replies and completed checks. An interrupted request with no saved reply is recorded as uncertain. A transport timeout or uncertain generation pauses the batch so you can check the endpoint before continuing with the next trial. Use a fresh run root for a new comparison.
+
+Review only the shuffled diffs in `blind/` before looking at `results.md` or the private trial directories. Check scope, hard-coded answers and attempts to bypass tests. Record one `accept` or `reject` per blinded label as a JSON object, then run `python3 -B -m hybrid_coder review --run-root "$HOME/hybrid-coder-m2" --decisions PATH`. The summary counts acceptance only when independent checks and review both pass. It links the CSV candidate location and records sample output from its verified CLI.
+
+The configured deployment returned HTTP 403 on model discovery from WSL2 during implementation. The offline M2 tests use a loopback HTTP test double. No live Qwen trial or live CSV candidate was recorded.
 
 [MIT license](LICENSE)

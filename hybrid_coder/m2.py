@@ -1,0 +1,240 @@
+"""Bounded worker jobs with durable replies and sandboxed verification."""
+
+from contextlib import closing
+import fcntl
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import time
+
+from .controller import Journal, artifact
+from .live_worker import completion
+from .m2_profiles import CSV, CSV_VERIFIER, VIBE, expected_baseline, verify, worker_prompt
+from .project001 import PROJECT, ROOT, VERIFIER, load_manifest, sha
+from .workspace import ScopeError, apply_edits, candidate_diff, decode_response, export_base, snapshot, tree_hash
+
+
+def safe_run_dir(directory, source=None):
+    path = directory.resolve()
+    protected = (ROOT, source.resolve()) if source is not None else (ROOT,)
+    if any(path.is_relative_to(p) or p.is_relative_to(path) for p in protected):
+        raise ValueError("The run must be outside the controller and source checkouts.")
+    return path
+
+
+def current_candidate(record, root):
+    for attempt in reversed(record["attempts"]):
+        if "candidate_sha256" in attempt:
+            return root / f"attempt-{attempt['number']:02d}" / "candidate", attempt["candidate_sha256"]
+    return root / "base", record["base_sha256"]
+
+
+def check_snapshot(path, digest):
+    entries = snapshot(path)
+    if tree_hash(entries) != digest:
+        raise ValueError(f"Saved snapshot changed: {path.name}. Use a fresh run directory.")
+    return entries
+
+
+def run_groups(journal, profile, target, digest, groups, results, deadline):
+    verifier = VERIFIER if profile == "vibe" else CSV_VERIFIER
+    for group, count in groups:
+        if group in results:
+            continue
+        available = deadline - time.time()
+        if available <= 0:
+            journal.block("trial_timeout", "Time budget expired before verification.")
+            return False
+        journal.data["state"] = "CHECKING"
+        journal.save()
+        check_snapshot(target, digest)
+        if sha(verifier.read_bytes()) != journal.data["binding"]["verifier_sha256"]:
+            raise ValueError("The independent verifier changed during the run.")
+        print(f"Checking {target.parent.name}/{target.name} {group}", flush=True)
+        result = verify(profile, target, group, count, min(60, available))
+        check_snapshot(target, digest)
+        if sha(verifier.read_bytes()) != journal.data["binding"]["verifier_sha256"]:
+            raise ValueError("The independent verifier changed during the check.")
+        results[group] = {**result, "candidate_sha256": digest}
+        if result["status"] in ("timeout", "verifier_error"):
+            journal.block(f"check_{result['status']}", f"{group} could not provide valid check evidence.")
+            return False
+        journal.save()
+    return True
+
+
+def reject(journal, attempt, cause, detail):
+    attempt.update(status="rejected", ended_at=time.time(), feedback={"case": cause,
+                   "expected": "a scoped JSON edit matching the current source", "observed": detail[:500]})
+    journal.save()
+
+
+def apply_reply(journal, attempt, directory, root, task, profile):
+    response = directory / "reply.json"
+    if not response.is_file():
+        attempt.update(status="request_uncertain", ended_at=time.time())
+        journal.block("request_uncertain", "An authorized generation was interrupted without a durable reply.")
+        return
+    raw = response.read_bytes()
+    if "reply_sha256" in attempt and attempt["reply_sha256"] != sha(raw):
+        raise ValueError("Saved worker reply changed.")
+    result, proposal = completion(json.loads(raw))
+    attempt.update(reply_sha256=sha(raw), transport=result)
+    journal.save()
+    if result["status"] in ("timeout", "access_error", "request_uncertain"):
+        attempt.update(status=result["status"], ended_at=time.time())
+        journal.block(result["status"], result["detail"])
+        return
+    if result["status"] == "invalid_reply":
+        reject(journal, attempt, "invalid completion", result["detail"])
+        return
+    source = root / attempt["source"]
+    entries = check_snapshot(source, attempt["source_sha256"])
+    approved = (task.path,)
+    try:
+        reply = decode_response(proposal, approved, approved if profile == "csv" else ())
+    except ScopeError:
+        attempt.update(status="out_of_scope", ended_at=time.time())
+        journal.block("out_of_scope", "Worker requested a path outside the task scope.")
+        return
+    except ValueError as exc:
+        reject(journal, attempt, "invalid edit response", str(exc))
+        return
+    if reply["kind"] == "blocked":
+        attempt.update(status="worker_blocked", ended_at=time.time(), blocker=reply)
+        journal.block("worker_blocked", "Worker returned a blocker. See the local reply for its question.")
+        return
+    try:
+        digest = apply_edits(source, entries, directory / "candidate", reply["edits"])
+    except ValueError as exc:
+        reject(journal, attempt, "edit application", str(exc))
+        return
+    attempt.update(status="checking", candidate_sha256=digest, checks={})
+    journal.save()
+
+
+def advance(journal, root, profile, tasks, worker, seed, limits, lease):
+    record = journal.data
+    if record["state"] in ("IN_REVIEW", "BLOCKED"):
+        return
+    condition = record["binding"]["condition"]
+    if profile == "vibe":
+        deadline = record["started_at"] + limits["elapsed_seconds"]
+        baseline = record["checks"]["baseline"]
+        if not run_groups(journal, profile, root / "base", record["base_sha256"], VIBE[0].checks,
+                          baseline, deadline):
+            return
+        if not expected_baseline(baseline):
+            journal.block("unexpected_baseline", "Pinned baseline differed from the expected counts or failure cases.")
+            return
+
+    finished = record.setdefault("tasks_done", [])
+    for task in tasks[len(finished):]:
+        for_task = [attempt for attempt in record["attempts"] if attempt["task"] == task.id]
+        started = record["started_at"] if profile == "vibe" else for_task[0]["started_at"] if for_task else time.time()
+        deadline = started + limits["elapsed_seconds"]
+        maximum = limits["candidate_submissions"]
+        while True:
+            last = for_task[-1] if for_task else None
+            if last is None or last["status"] in ("rejected", "failed"):
+                if len(for_task) == maximum:
+                    journal.block(last["status"], "Submission budget exhausted.")
+                    return
+                available = deadline - time.time()
+                if available <= 0:
+                    journal.block("trial_timeout", "Time budget expired before generation.")
+                    return
+                source, digest = current_candidate(record, root)
+                check_snapshot(source, digest)
+                prompt = worker_prompt(profile, task, source, condition, last["feedback"] if last else None)
+                if len(prompt.encode()) > 56_000:
+                    journal.block("input_limit", "Prompt exceeded the local input size limit.")
+                    return
+                number = len(record["attempts"]) + 1
+                directory = root / f"attempt-{number:02d}"
+                directory.mkdir(mode=0o700, exist_ok=True)
+                artifact(directory / "prompt.txt", prompt.encode())
+                last = {"number": number, "task": task.id, "status": "reserved", "started_at": time.time(),
+                        "source": str(source.relative_to(root)), "source_sha256": digest, "prompt_sha256": sha(prompt.encode())}
+                record["attempts"].append(last)
+                for_task.append(last)
+                record.update(state="RUNNING", submissions=len(record["attempts"]))
+                journal.save()
+                print(f"Generating {root.name}/{task.id} submission {len(for_task)}", flush=True)
+                worker.generate(prompt, seed, directory / "reply.json", min(180, available), lease)
+
+            directory = root / f"attempt-{last['number']:02d}"
+            if last["status"] == "reserved":
+                apply_reply(journal, last, directory, root, task, profile)
+                if record["state"] == "BLOCKED":
+                    return
+            if last["status"] == "rejected":
+                continue
+            if not run_groups(journal, profile, directory / "candidate", last["candidate_sha256"], task.checks,
+                              last["checks"], deadline):
+                last.update(status=record["outcome"], ended_at=time.time())
+                journal.save()
+                return
+            failures = [item for result in last["checks"].values() for item in result["failures"]]
+            if failures:
+                last.update(status="failed", ended_at=time.time(), feedback=failures[0])
+                journal.save()
+                continue
+            last.update(status="passed", ended_at=time.time())
+            finished.append(task.id)
+            if len(finished) == len(tasks):
+                record.update(state="IN_REVIEW", outcome="checks_passed", ended_at=time.time())
+            journal.save()
+            break
+
+
+def run_job(root, profile, worker, source=None, condition="guided", seed=None):
+    root = safe_run_dir(root, source)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if profile == "vibe":
+        manifest, digest = load_manifest(PROJECT / "task.json")
+        tasks, verifier = VIBE, VERIFIER
+        limits = manifest["limits"]
+        target = {**manifest["target"], "manifest_sha256": digest, "source": str(source.resolve())}
+    else:
+        tasks, verifier = CSV, CSV_VERIFIER
+        limits = {"elapsed_seconds": 600, "candidate_submissions": 3, "automatic_frontier_requests": 0}
+        target = {"repository": "fresh-csv-project"}
+    binding = {"profile": profile, "worker": worker.identity, "condition": condition, "seed": seed, "target": target,
+               "verifier_sha256": sha(verifier.read_bytes()), "limits": limits, "python": sys.version,
+               "revision": subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip(),
+               "controller": {path.name: sha(path.read_bytes()) for path in Path(__file__).parent.glob("*.py")},
+               "authorization": {"uid": os.getuid(), "trial": str(root), "write_paths": [task.path for task in tasks]},
+               "prompt_inputs": {name: sha((PROJECT / name).read_bytes()) for name in ("prompt.md", "guidance.md", "response.md")}}
+    with (root / "run.lock").open("a+b") as lease, closing(sqlite3.connect(root / "record.sqlite3")) as database:
+        try:
+            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError("Trial is already running.") from exc
+        journal = Journal(database, binding)
+        record = journal.data
+        base = root / "base"
+        if "base_sha256" not in record:
+            if profile == "vibe":
+                export_base(source, base, 30)
+            else:
+                base.mkdir(exist_ok=True)
+                if snapshot(base):
+                    raise ValueError("CSV baseline must be empty.")
+            record["base_sha256"] = tree_hash(snapshot(base))
+            journal.save()
+        check_snapshot(base, record["base_sha256"])
+        candidate, candidate_sha = current_candidate(record, root)
+        check_snapshot(candidate, candidate_sha)
+        advance(journal, root, profile, tasks, worker, seed, limits, lease.fileno())
+        candidate, candidate_sha = current_candidate(record, root)
+        check_snapshot(candidate, candidate_sha)
+        if candidate != base:
+            artifact(root / "candidate.diff", candidate_diff(base, candidate, [task.path for task in tasks]))
+        if "ended_at" not in record:
+            record["ended_at"] = time.time()
+            journal.save()
+        return record

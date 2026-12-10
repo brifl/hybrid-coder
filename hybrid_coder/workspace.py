@@ -16,6 +16,10 @@ import time
 from .project001 import BASE, EXPORT_PATHS, sha, unique_keys
 
 
+class ScopeError(ValueError):
+    pass
+
+
 def export_base(source_repo, destination, timeout):
     git = ["git", "--no-replace-objects", "-C", str(source_repo)]
     env = {"PATH": os.defpath, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
@@ -86,7 +90,7 @@ def publish(staging, destination):
         staging.rename(destination)
 
 
-def decode_response(raw, allowed):
+def decode_response(raw, allowed, create_paths=()):
     if len(raw) > 65536:
         raise ValueError("Worker response exceeds 65536 bytes.")
     try:
@@ -105,11 +109,16 @@ def decode_response(raw, allowed):
             or not isinstance(reply["edits"], list) or not reply["edits"]):
         raise ValueError("Expected a nonempty edit list or a blocker.")
     for edit in reply["edits"]:
-        if (not isinstance(edit, dict) or edit.keys() != {"path", "before", "after"}
-                or not all(isinstance(value, str) for value in edit.values())):
+        if not isinstance(edit, dict) or not all(isinstance(value, str) for value in edit.values()):
             raise ValueError("Invalid edit fields.")
-        if edit["path"] not in allowed:
-            raise ValueError(f"Edit outside the write allowlist: {edit['path']!r}")
+        if edit.keys() == {"op", "path", "content"} and edit["op"] == "create" and create_paths:
+            scope = create_paths
+        elif edit.keys() == {"path", "before", "after"}:
+            scope = allowed
+        else:
+            raise ValueError("Invalid edit fields.")
+        if edit["path"] not in scope:
+            raise ScopeError(f"Edit outside the write allowlist: {edit['path']!r}")
     return reply
 
 
@@ -144,8 +153,18 @@ def apply_edits(base, base_entries, candidate, edits):
     by_path = {}
     for edit in edits:
         by_path.setdefault(edit["path"], []).append(edit)
-    replacements = {path: replace_spans((base / path).read_bytes(), changes)
-                    for path, changes in by_path.items()}
+    replacements = {}
+    created = set()
+    for path, changes in by_path.items():
+        if any(edit.get("op") == "create" for edit in changes):
+            if len(changes) != 1 or path in base_entries or not changes[0]["content"].strip():
+                raise ValueError(f"Create requires one nonempty file at an absent path: {path}")
+            created.add(path)
+            replacements[path] = changes[0]["content"].encode()
+        else:
+            if path not in base_entries:
+                raise ValueError(f"Edit requires an existing file: {path}")
+            replacements[path] = replace_spans((base / path).read_bytes(), changes)
     with tempfile.TemporaryDirectory(prefix="candidate-", dir=candidate.parent) as tmp:
         staging = Path(tmp) / "tree"
         shutil.copytree(base, staging)
@@ -153,7 +172,8 @@ def apply_edits(base, base_entries, candidate, edits):
             (staging / path).write_bytes(data)
         entries = snapshot(staging)
         changed = {path for path in base_entries if base_entries[path] != entries.get(path)}
-        if (not changed or not changed <= replacements.keys() or base_entries.keys() != entries.keys()
+        if (not (changed or created) or not changed <= replacements.keys()
+                or base_entries.keys() | created != entries.keys()
                 or any(base_entries[path][0] != entries[path][0] for path in changed)):
             raise ValueError("Candidate diff must contain only approved file content changes.")
         publish(staging, candidate)
@@ -163,10 +183,13 @@ def apply_edits(base, base_entries, candidate, edits):
 def candidate_diff(base, candidate, paths):
     chunks = []
     for path in paths:
-        before = (base / path).read_bytes().splitlines(keepends=True)
-        after = (candidate / path).read_bytes().splitlines(keepends=True)
+        source, target = base / path, candidate / path
+        if not target.is_file():
+            continue
+        before = source.read_bytes().splitlines(keepends=True) if source.is_file() else []
+        after = target.read_bytes().splitlines(keepends=True)
         diff = difflib.diff_bytes(difflib.unified_diff, before, after,
-                                  f"a/{path}".encode(), f"b/{path}".encode())
+                                  f"a/{path}".encode() if source.is_file() else b"/dev/null", f"b/{path}".encode())
         for line in diff:
             chunks.append(line if line.endswith(b"\n") else line + b"\n\\ No newline at end of file\n")
     return b"".join(chunks)

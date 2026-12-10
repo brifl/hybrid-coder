@@ -162,7 +162,9 @@ def original_tests():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--group", choices=GROUPS, help="Run one suite and emit its counts as JSON.")
-    group = parser.parse_args().group
+    parser.add_argument("--details", action="store_true", help="Include named failure receipts for a single group.")
+    args = parser.parse_args()
+    group = args.group
     if os.name != "posix" or not __debug__:
         raise SystemExit("Use Linux or WSL with Python assertions enabled.")
     for path in (RUNNER, TOOLS / "agentctl.py", TOOLS / "prompt_catalog.py", CATALOG, UPSTREAM):
@@ -187,6 +189,11 @@ def main():
             }
             results.append(counts)
             if group:
+                if args.details:
+                    counts["failures"] = [
+                        {"case": case.id().rsplit(".", 1)[-1], "observed": trace.strip().splitlines()[-1][:500]}
+                        for case, trace in result.failures
+                    ]
                 print(json.dumps({"group": group, **counts}), flush=True)
         if any(result["invalid"] for result in results):
             return 2

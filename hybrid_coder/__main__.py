@@ -1,4 +1,4 @@
-"""Run or demonstrate the offline Project 001 controller."""
+"""Run scripted controls and the M2 Qwen evaluation."""
 
 import argparse
 from contextlib import closing
@@ -11,6 +11,7 @@ import subprocess
 import sys
 
 from .controller import trial
+from .m2_batch import evaluate, review
 from .project001 import CHECKS, PROJECT, SCRIPTS
 from .workspace import snapshot, tree_hash
 
@@ -97,12 +98,25 @@ def main():
     run.add_argument("--script", choices=SCRIPTS, default="repair")
     demonstration = commands.add_parser("demo", help="Run the M1 exit test with scripted controls.")
     demonstration.add_argument("--run-root", required=True, type=Path)
+    live = commands.add_parser("live-eval", help="Run the frozen Qwen comparison and three-task CSV project.")
+    live.add_argument("--source-repo", required=True, type=Path)
+    live.add_argument("--run-root", required=True, type=Path)
+    live.add_argument("--continue-config", type=Path, help="Optionally import the local Qwen address from Continue.")
+    live.add_argument("--no-seed", action="store_true", help="Omit seeds when the provider does not support them.")
+    decisions = commands.add_parser("review", help="Record independent accept/reject decisions for blinded diffs.")
+    decisions.add_argument("--run-root", required=True, type=Path)
+    decisions.add_argument("--decisions", required=True, type=Path)
     for command in (run, demonstration):
         command.add_argument("--source-repo", required=True, type=Path, help="Local Git repository with the pinned commit.")
         command.add_argument("--manifest", type=Path, default=PROJECT / "task.json")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, interrupt)
     try:
+        if args.command == "live-eval":
+            return evaluate(args.source_repo, args.run_root, args.continue_config, args.no_seed)
+        if args.command == "review":
+            review(args.run_root, args.decisions)
+            return 0
         if args.command == "demo":
             demo(args.manifest, args.source_repo, args.run_root)
             return 0
