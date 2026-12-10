@@ -22,6 +22,8 @@ The [example manifest](../projects/001-vibe-handoff/task.json) defines a single 
 
 Record authorization separately from the task. Bind it to the plan commit or digest, target base, approved operations, actor and budget. A manifest cannot authorize itself. Reject stale revisions. For a dependent task, pin the exact verified predecessor output as its input and preserve the original base for the aggregate diff.
 
+For a routine project, Start covers all named tasks or the locally approved project profile and its fixed scope. Mechanically verified work advances through the batch. A targeted review pauses at the specified checkpoint. The worker receives the [implement, add-tests or repair instructions](worker-skills.md) for its current task.
+
 ### Example decomposition
 
 For a feature that shows whether the latest build is safe to preview, the adviser fixes the meaning of “latest” and the response format once. The controller can then assign three tasks under one checkpoint.

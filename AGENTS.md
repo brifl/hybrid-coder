@@ -12,6 +12,8 @@ The local worker under evaluation may edit only the designated files in a dispos
 2. For controller work, read the [work contract](docs/work-contract.md) and [architecture](docs/architecture.md). For model access, read [frontier access](docs/frontier-access.md). For an experiment, read its project brief and pinned task.
 3. Preserve unrelated edits. Keep changes scoped to the requested checkpoint. Use the simplest implementation that demonstrates the required behavior. The roadmap alone does not start a run, authorize spending or grant access to another repository.
 
+For local execution and editor work, use the [VS Code design](docs/vscode-local-runs.md) and [skill contracts](docs/worker-skills.md). A routine target project gets one launch authorization covering its editable files, tests and repairs. Design for zero per-file prompts and zero automatic frontier calls.
+
 ## Working agreement
 
 - The human owns goals, tradeoffs, scope and release decisions. The frontier adviser owns design guidance, independent acceptance criteria and review. Full Codex owns implementation choices for this system.

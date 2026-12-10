@@ -4,7 +4,7 @@
 
 ## First version
 
-Use ChatGPT or Codex interactively for feature planning and review. Publish the agreed task and acceptance checks to a repository when authorized. The local controller can then work through the approved tasks without an open frontier session. When a review is due, return the candidate revision and concise evidence. No API credential is needed for the offline pilot.
+Launch routine jobs against the configured local Qwen endpoint. Give the controller the goal, approved scope and check profile once. Local edits, tests and repairs consume zero Codex allowance. When the developer chooses frontier help, their existing signed-in Codex session in VS Code can prepare a design or read the final candidate revision and evidence. The default background frontier budget is zero. The offline pilot requires only its local fixtures.
 
 Use **full Codex with GPT-6.2 Astra at Extra High** to build Hybrid Coder. Account for that one-time engineering effort separately from the recurring cost of running target projects. Neither the Qwen comparison nor a scripted reference fix can be credited as development of the system by a local worker.
 
