@@ -10,16 +10,17 @@ A **task** is the unit handed to Qwen. A **checkpoint** is the unit a reviewer c
 
 ```mermaid
 flowchart TD
-    H["Developer"] -->|Goal and permission| F["Frontier adviser"]
+    H["Developer"] -->|Routine project| C["Local Python controller"]
+    H -->|Design help on request| F["Frontier adviser"]
     F -->|Plan and acceptance checks| G["GitHub"]
-    G -->|Approved revision| C["Local Python controller"]
+    G -->|Approved revision| C
     C -->|Task and source| Q["Qwen on the RTX 4090"]
     Q -->|Proposed edits| C
     C -->|Candidate snapshot| T["Isolated test process"]
     T -->|Observed results| C
     C -->|Authorized preview| P["Raspberry Pi 5"]
     P -->|Health and build identity| C
-    C -->|Evidence and diff| F
+    C -->|Requested review| F
     C -->|Checkpoint or blocker| H
 ```
 
@@ -37,9 +38,9 @@ The diagram describes the intended steady state. The first experiment runs from 
 
 ## Workstation
 
-Run the Python controller in Linux or WSL2. VS Code is a convenient way to launch a named task, inspect the diff and resume a job. The controller must work with the editor closed. For interactive experiments, [Continue](https://docs.continue.dev/ide-extensions/install) can point its [OpenAI-compatible provider](https://docs.continue.dev/customize/model-providers/top-level/openai) at a local server. Interactive edits use their own checkout.
+Run the Python controller in Linux or WSL2. A VS Code task can launch it, and a small TypeScript workspace extension can expose progress, resume and native diff review. The controller owns the background worker. Continue's CLI also provides a headless route for a standalone trial. [VS Code workflow and interface](vscode-local-runs.md)
 
-Start with one active generation on the RTX 4090. Keep the model behind a local endpoint with no automatic network fallback. Record the model revision, quantization, server version, context limit, decoding settings, latency, peak VRAM and host offload. Test a representative edit and repair at the intended context length before trusting a successful model load.
+The reference deployment already serves Qwen4-35B-A3B-GGUF with a 64K context on an RTX 4090. Connect using its configured OpenAI-compatible base URL and served model ID. Keep deployment-specific connection details in user-local configuration. Start with one active generation. Record model revision, quantization, server version, context limit, decoding settings, latency, peak VRAM and host offload when available. Measure a representative edit and repair at the intended context length.
 
 [Qwen's model card](https://huggingface.co/Qwen/Qwen4-35B-A3B) distinguishes active parameters from total weights. The [vLLM serving recipe](https://recipes.vllm.ai/Qwen/Qwen4-35B-A3B) lists 39.7 GB of GPU weights for its FP8 setup, beyond a 24 GB card. Use a working quantized or offloaded deployment and measure it. The [llama.cpp GGUF build](https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF) documents lazy loading of its embedding table. Neither backend nor a particular context size is a prerequisite for the offline pilot.
 
