@@ -1,36 +1,44 @@
 # Hybrid Coder
 
-A coding workflow for developers who want their GPU to finish routine projects while they work on something else. Start a bounded project once from VS Code. Qwen makes the approved changes, runs checks through a controller, repairs failures and returns a diff or a specific blocker. A frontier model can supply a plan or review when its judgment is worth the subscription usage.
+Plan a milestone in ChatGPT or Codex, then let the local Qwen worker implement it. The controller gives Qwen one task at a time, runs independent checks, and returns the verified change or a specific blocker.
 
-**Status · M2 live evaluation.** Qwen passed all ten Project 001 trials on the first attempt and delivered a runnable CSV CLI. Review found a CSV API edge case that the checks missed. [Live evaluation report](docs/m2-live-evaluation.md)
+**Available on `main` in this revision.** The offline demo and live Qwen evaluation are runnable. The evaluation completed ten small coding trials and a runnable CSV project. The [report](docs/m2-live-evaluation.md) also records an API case that passed the checks and failed review. The general Git-backed milestone workflow below describes the plan-to-push interface to verify on its implementation branch.
 
-## What we want to learn
+## Human · Approve and start one milestone
 
-How much design guidance does a smaller model need to finish real changes with less frontier usage and less supervision? A detailed plan has a cost of its own. We count planning, review, corrections and abandoned attempts when comparing the hybrid workflow with full Codex.
+1. **Set up once.** On Linux or WSL2, configure the Qwen endpoint in your local environment or `~/.config/hybrid-coder/settings.json`. For project publication, configure Git access to the target remote and choose a branch you control. Start with a dedicated branch when onboarding a project.
+2. **Plan.** Give the frontier model the repo, branch, and the outcome you want. Use the [planning prompt](docs/session-templates.md#frontier-model--prepare-a-milestone). Review the proposed scope and checks. Save the approved plan and referenced design docs in Git with a plan-only commit. If the planning session has Git write access, ask it to make that commit after approval.
+3. **Launch once.** From the target checkout, use the implementation branch's documented command. The proposed interface below selects one ready milestone and authorizes publication to the named branch. Check `hybrid-coder implement --help` in that build for the supported options. On the revision documented here, use the [live evaluation command](#m2-live-evaluation) to exercise Qwen.
 
-**Building Hybrid Coder itself is a separate job.** Use full Codex with **GPT-6.2 Astra at Extra High** for the system, its tests and its evaluation infrastructure. The first worker is Qwen4-35B-A3B-GGUF, already serving a 64K context on an RTX 4090.
+   ```bash
+   hybrid-coder implement --branch feature/my-milestone --push
+   ```
 
-## A coding session
+4. **Read the result.** A published run should give you a commit, the checks that passed, and a short change summary. A paused run should preserve the candidate and give you the one action or decision needed. Use the run's documented resume command with the same run ID. Bring the [milestone result](docs/session-templates.md#human--hand-the-result-back) back to the frontier model to plan the next milestone or review a blocker.
 
-1. **Describe the feature.** Agree on visible behavior, constraints and the conditions for stopping. Authorize a bounded run.
-2. **Select a plan or project profile.** For routine work, supply a goal within a saved scope and check profile. For a design-heavy feature, the frontier model can prepare the interfaces, examples and acceptance criteria in one exchange.
-3. **Run locally.** A Python controller gives Qwen one task and the relevant code. It applies scoped edits, runs fixed checks, returns concise failures for repair and advances through approved work. Work survives an editor restart.
-4. **Inspect the result.** The controller sends one notification at a review boundary, blocker or completion. The reviewer gets a commit, diff, verified outcomes and, for deployable work, a preview tied to that commit.
-5. **Decide.** The developer opens the aggregate diff and any preview, resolves product decisions and can request a targeted frontier review.
+## Frontier model · Design, plan, and review
 
-For a routine local job, the design targets one start, zero per-file confirmations and zero automatic frontier calls. The first experiment measures how much extra guidance helps Qwen.
+Start from the current remote revision and the target repo's `AGENTS.md`, design docs, and existing plan. Define the milestone so someone can verify a real outcome. Give each task a stable ID, its predecessors, the files Qwen needs to read, the files it may change, and examples of the required behavior. Name the trusted checks and the review boundary. Keep stable decisions in the repo so later runs can fetch them.
 
-## Start here
+Use the [planning prompt](docs/session-templates.md#frontier-model--prepare-a-milestone) to produce a plan the runner can validate. Use the [review prompt](docs/session-templates.md#frontier-model--review-a-result) if the plan calls for independent review or a decision is needed. Include the tested commit or candidate, the relevant diff, and the actual check receipts. The [work contract](docs/work-contract.md) defines scope and acceptance.
 
-| Goal | Read |
-| --- | --- |
-| Run the offline checks or compare two prompts | [Project 001 · VIBE executor handoff](projects/001-vibe-handoff/README.md) |
-| Start a full Codex implementation session | [Agent instructions](AGENTS.md) and [implementation plan](docs/implementation-plan.md) |
-| Try unattended Continue edits or design the native extension | [Unattended projects in VS Code](docs/vscode-local-runs.md) |
-| Give Qwen reusable instructions for edits, tests and repairs | [Local worker skills](docs/worker-skills.md) |
-| Understand component boundaries, VS Code, the GPU and the Pi | [Architecture](docs/architecture.md) |
-| Design a task, handle failures and judge completion | [Work contract](docs/work-contract.md) |
-| Use a subscription within its limits | [Frontier access and cost controls](docs/frontier-access.md) |
+## Local LLM · Implement, add tests, and repair
+
+Qwen receives a generated request for one task. The request contains its goal, approved paths, relevant source, and expected behavior. On a repair turn it also contains the current candidate and the controller's first actionable failure.
+
+- Propose edits to the approved paths using the supplied response format. Use the supplied version of each file as the basis for each edit and include the requested regression tests.
+- When given a failing check, use the observed result to correct the candidate and preserve the other acceptance cases.
+- If a required decision or dependency is missing, return a blocker with one concrete question.
+
+The controller builds those requests using the [worker instructions](docs/worker-skills.md). It applies edits to a disposable candidate and runs trusted checks. In the plan-to-push workflow it also owns Git fetch, commit, and authorized publication. You launch the controller from VS Code's terminal or a task. There is no per-file copy-and-paste step.
+
+## Run the available evaluations
+
+From the Hybrid Coder checkout on Linux or WSL2, list the commands in your build.
+
+```bash
+python3 -B -m hybrid_coder --help
+```
 
 ## M1 offline demo
 

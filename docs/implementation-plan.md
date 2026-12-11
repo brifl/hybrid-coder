@@ -2,7 +2,7 @@
 
 [Overview](../README.md) · [Work contract](work-contract.md) · [Project 001](../projects/001-vibe-handoff/README.md)
 
-**Builder for every milestone** — full Codex with GPT-6.2 Astra at Extra High. The local model is the subject of the experiment. Keep it outside the code and policy that govern the experiment.
+Maintainers use Codex to build the controller and evaluation harness. The local worker implements approved changes in target projects.
 
 ## M0 · Freeze an evaluation target
 
@@ -21,7 +21,7 @@ Implement this first. Use Python 3.11+ for the controller on Linux or WSL2. Keep
 
 ### First implementation prompt
 
-> Implement M1 in this repository using full Codex with GPT-6.2 Astra at Extra High. Read AGENTS.md, the work contract and the Project 001 brief first. Deliver the smallest offline path from manifest to verified candidate and reproducible report. Use scripted responses, keep the original target untouched, test failure and recovery paths, and update the README with the exact command you ran. Stop at the M1 exit test. Report any part that remains unverified.
+> Implement M1 in this repository. Read AGENTS.md, the work contract and the Project 001 brief first. Deliver the smallest offline path from manifest to verified candidate and reproducible report. Use scripted responses, keep the original target untouched, test failure and recovery paths, and update the README with the exact command you ran. Stop at the M1 exit test. Report any part that remains unverified.
 
 ## M2 · Measure one real local worker
 
@@ -34,6 +34,10 @@ The [first live pilot](m2-live-evaluation.md) records the completed comparison, 
 ### First useful unattended project
 
 After the controlled comparison, let a VS Code task launch a routine target project. Use the [local worker skills](worker-skills.md) to edit, create an approved file, run checks, repair a failure and advance through the batch. Follow the [unattended run acceptance cases](vscode-local-runs.md#acceptance-for-the-extension). The first case is the controller milestone. A successful run takes one kickoff, zero per-file prompts and zero automatic frontier calls.
+
+## Prepare the plan-to-push workflow for use
+
+Run the [polish checklist](session-templates.md#codex--polish-the-plan-to-push-workflow) from the checkout that contains the milestone runner. The exit test is a clean WSL setup, one launch for a live multi-task milestone, a resumable run, and a verified push to a test branch. The README should carry the exact commands and the plan template for the tested revision.
 
 ## M3 · Validate the economics
 
