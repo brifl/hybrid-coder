@@ -48,7 +48,10 @@ def settings(continue_config=None):
         raise WorkerError("Use an HTTPS base URL or a loopback HTTP base URL without embedded credentials.") from None
     if key is not None and (not isinstance(key, str) or any(char in key for char in "\r\n")):
         raise WorkerError("Invalid HYBRID_CODER_API_KEY setting.")
-    return {"base": base.rstrip("/"), "key": key}
+    model = os.environ.get("HYBRID_CODER_MODEL") or local.get("HYBRID_CODER_MODEL")
+    if model is not None and (not isinstance(model, str) or not model.strip()):
+        raise WorkerError("HYBRID_CODER_MODEL must name a served model or be left empty.")
+    return {"base": base.rstrip("/"), "key": key, "model": model}
 
 
 def request(config, endpoint, payload, timeout):
@@ -98,10 +101,18 @@ class LiveWorker:
         if response["status"] != "received":
             raise WorkerError(response["detail"])
         try:
-            models = json.loads(response["body"])["data"]
-            model, = {item["id"] for item in models if "qwen" in item["id"].lower()}
+            models = {item["id"] for item in json.loads(response["body"])["data"]}
+            if not all(isinstance(item, str) and item for item in models):
+                raise ValueError
+            if selected := config.get("model"):
+                if selected not in models:
+                    raise ValueError
+                model = selected
+            else:
+                qwen = {item for item in models if "qwen" in item.lower()}
+                model, = qwen if qwen else models
         except (KeyError, TypeError, AttributeError, ValueError, RecursionError):
-            raise WorkerError("Expected exactly one Qwen model ID from /models.") from None
+            raise WorkerError("Choose a served model with HYBRID_CODER_MODEL when /models is ambiguous or the configured ID is absent.") from None
         self.identity = {"kind": "live", "model": model, "context_configured": 65536,
                          "max_tokens": 8192, "temperature": 0.2, "seed_sent": not no_seed,
                          "origin_digest": hashlib.sha256(config["base"].encode()).hexdigest()}

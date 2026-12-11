@@ -114,12 +114,17 @@ def main():
     saved = commands.add_parser("status", help="Read saved milestone progress and recovery guidance.")
     saved.add_argument("--branch", required=True, help="Select the target branch.")
     saved.add_argument("--milestone", help="Show the named saved milestone instead of the most recent one.")
+    starter = commands.add_parser("start", help="Update checkouts and launch the target plan using .env defaults.")
+    starter.add_argument("repo_url", help="Target repository URL. Defaults are read from Hybrid Coder's .env.")
     for command in (run, demonstration):
         command.add_argument("--source-repo", required=True, type=Path, help="Local Git repository with the pinned commit.")
         command.add_argument("--manifest", type=Path, default=PROJECT / "task.json")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, interrupt)
     try:
+        if args.command == "start":
+            from .start import start
+            return start(args.repo_url)
         if args.command == "implement":
             return show_outcome(*implement(Path.cwd(), args.branch, args.milestone, args.push))
         if args.command == "status":

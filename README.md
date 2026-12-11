@@ -4,6 +4,8 @@ A coding workflow for developers who want their GPU to finish routine projects w
 
 **Status · Plan-to-push CLI.** Install `hybrid-coder` to run a committed Python milestone through Qwen, independent checks, and an authorized fast-forward push. [Quickstart](docs/quickstart.md)
 
+Clone this repository, copy `.env.example` to `.env`, and set your model URL. Then launch a target with `./hybrid-coder-start.sh REPO_URL`. It updates both checkouts and runs the current milestone on `main` with push enabled. The default target root is `/mnt/c/src/`.
+
 ## What we want to learn
 
 How much design guidance does a smaller model need to finish real changes with less frontier usage and less supervision? A detailed plan has a cost of its own. We count planning, review, corrections and abandoned attempts when comparing the hybrid workflow with full Codex.
