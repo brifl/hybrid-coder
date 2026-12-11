@@ -6,7 +6,7 @@
 
 ## M0 · Freeze an evaluation target
 
-**Available now.** Project 001 pins a public source revision, defines a proposed behavior, supplies a matched pair of prompts and runs eighteen checks using only Python's standard library. The original and a temporary reference change have been checked. No Qwen trial has run.
+**Available now.** Project 001 pins a public source revision, defines a proposed behavior, supplies a matched pair of prompts and runs eighteen checks using only Python's standard library. The original and a temporary reference change establish the offline baseline and positive control.
 
 ## M1 · Make one offline task reproducible
 
@@ -28,6 +28,8 @@ Implement this first. Use Python 3.11+ for the controller on Linux or WSL2. Keep
 Use the existing Qwen4-35B-A3B-GGUF deployment with its 64K context. Take the base URL and exact served model ID from user-local configuration. Test a small edit and repair, record model and server settings, then run the matched comparison on fresh workspaces. Include malformed responses and timeouts. Cancel or preserve an interrupted trial at the configured endpoint.
 
 **Exit test.** Produce the paired results table with reviewable diffs and failure causes. A low success rate is a valid result. Diagnose whether failures came from task ambiguity, context selection, response formatting, patch application, runtime or implementation before adding features.
+
+The [first live pilot](m2-live-evaluation.md) records the completed comparison, the unattended CSV batch and the remaining CSV API review finding.
 
 ### First useful unattended project
 

@@ -49,10 +49,12 @@ The verifier runs the pinned upstream test functions with fresh temporary direct
 | --- | ---: | ---: | --- |
 | Original revision | 8/8 | 5/10 | Expected baseline |
 | Temporary reference repair | 8/8 | 10/10 | Checks are satisfiable |
-| Qwen with shared prompt | Pending | Pending | No model trial yet |
-| Qwen with added guidance | Pending | Pending | No model trial yet |
+| Qwen with shared prompt | 8/8 each | 10/10 each | 5/5 accepted on the first attempt |
+| Qwen with added guidance | 8/8 each | 10/10 each | 5/5 accepted on the first attempt |
 
 The original failed the stderr override, stderr-only result, distinct duplicates, identical duplicates and malformed-then-valid cases. The controls were exercised on Linux with Python 3.12. The reference change was temporary and is excluded from model context. These tests establish report selection behavior only.
+
+The [live evaluation report](../../docs/m2-live-evaluation.md) records the paired trials, blinded decisions, and generation metrics.
 
 ## Matched local trial
 

@@ -2,7 +2,7 @@
 
 A coding workflow for developers who want their GPU to finish routine projects while they work on something else. Start a bounded project once from VS Code. Qwen makes the approved changes, runs checks through a controller, repairs failures and returns a diff or a specific blocker. A frontier model can supply a plan or review when its judgment is worth the subscription usage.
 
-**Status · M2 evaluation runner.** The [first project](projects/001-vibe-handoff/README.md) runs end to end with scripted worker responses and an independent verifier. The live runner adds the frozen comparison and a three-task CSV project. Live results depend on access to the configured Qwen deployment.
+**Status · M2 live evaluation.** Qwen passed all ten Project 001 trials on the first attempt and delivered a runnable CSV CLI. Review found a CSV API edge case that the checks missed. [Live evaluation report](docs/m2-live-evaluation.md)
 
 ## What we want to learn
 
@@ -69,6 +69,6 @@ Repeat the command with the same run root and settings to resume. The controller
 
 Review only the shuffled diffs in `blind/` before looking at `results.md` or the private trial directories. Check scope, hard-coded answers and attempts to bypass tests. Record one `accept` or `reject` per blinded label as a JSON object, then run `python3 -B -m hybrid_coder review --run-root "$HOME/hybrid-coder-m2" --decisions PATH`. The summary counts acceptance only when independent checks and review both pass. It links the CSV candidate location and records sample output from its verified CLI.
 
-The configured deployment returned HTTP 403 on model discovery from WSL2 during implementation. The offline M2 tests use a loopback HTTP test double. No live Qwen trial or live CSV candidate was recorded.
+For a GPU on a separate trusted host, the controller can use an authenticated SSH forward bound to local loopback and point `HYBRID_CODER_BASE_URL` at the forwarded API. The [M2 report](docs/m2-live-evaluation.md) records the first real inference batch, the blinded decisions, and the exact path and command for trying the generated program.
 
 [MIT license](LICENSE)
