@@ -2,6 +2,8 @@
 
 Install the launcher from the Hybrid Coder checkout on Linux or WSL2. You need Python 3.11+, Git, Bubblewrap, and `prlimit`.
 
+Follow the [quickstart](quickstart.md) for a complete sample launch, status check and resume.
+
 ```bash
 mkdir -p "$HOME/.local/bin"
 ln -s "$PWD/bin/hybrid-coder" "$HOME/.local/bin/hybrid-coder"

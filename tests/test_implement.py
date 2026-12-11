@@ -1,3 +1,5 @@
+from contextlib import redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
@@ -7,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from hybrid_coder.implement import implement
+from hybrid_coder.implement import implement, status
 from hybrid_coder.live_worker import save_receipt
 from hybrid_coder.plan_git import publish_commit
 from hybrid_coder.project001 import sha
@@ -139,6 +141,31 @@ class ImplementTests(unittest.TestCase):
         self.assertEqual(record["publication"]["attempts"], 1)
         with sqlite3.connect(work / "record.sqlite3") as database:
             self.assertEqual(database.execute("SELECT COUNT(*) FROM trial").fetchone()[0], 1)
+
+    def test_environment_failure_is_reported_and_resume_reuses_pin(self):
+        base = self.plan()
+        with patch("hybrid_coder.implement.run_isolated", return_value=(1, b"", "bwrap: probe failed")):
+            work, row = implement(self.checkout, "main", None, True, self.unexpected_worker)
+        self.assertEqual((row["state"], row["submissions"]), ("ENVIRONMENT_BLOCKED", 0))
+        self.assertIn("Sandbox preflight failed", (work / "report.md").read_text())
+        with patch("hybrid_coder.implement.fetch_head", side_effect=AssertionError("status fetched Git")):
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(status(self.checkout, "main", "say"), 0)
+        self.assertIn("ENVIRONMENT_BLOCKED", output.getvalue())
+        self.assertIn("implement --branch main --milestone say --push", output.getvalue())
+        worker = Worker(self.root, [create("tools/say.py", "print('ok')\n")])
+        resumed, row = implement(self.checkout, "main", "say", True, lambda: worker)
+        self.assertEqual(resumed, work)
+        self.assertEqual(row["state"], "PUBLISHED")
+        self.assertEqual(row["binding"]["base"], base)
+
+    def test_missing_design_file_names_the_pinned_path(self):
+        self.plan()
+        git(self.checkout, "rm", "design.md")
+        git(self.checkout, "commit", "-m", "Remove plan input")
+        git(self.checkout, "push", "origin", "main")
+        with self.assertRaisesRegex(ValueError, "Invalid plan.*design.md must be a file committed"):
+            implement(self.checkout, "main", None, True, self.unexpected_worker)
 
     @staticmethod
     def unexpected_worker():

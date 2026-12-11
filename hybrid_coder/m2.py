@@ -138,7 +138,7 @@ def advance(journal, root, profile, tasks, worker, seed, limits, lease):
 
 
 def advance_tasks(journal, root, tasks, worker, seed, limits, lease, prompt_for, checks_for, *,
-                  allow_create, started_at=None, initial_feedback=None):
+                  allow_create, started_at=None, initial_feedback=None, on_verified=None):
     record = journal.data
     if record["state"] == "BLOCKED":
         return
@@ -200,6 +200,8 @@ def advance_tasks(journal, root, tasks, worker, seed, limits, lease, prompt_for,
             if len(finished) == len(tasks):
                 record.update(state="IN_REVIEW", outcome="checks_passed", ended_at=time.time())
             journal.save()
+            if on_verified is not None:
+                on_verified(task)
             break
 
 

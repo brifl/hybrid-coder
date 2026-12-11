@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 from .controller import trial
-from .implement import implement, show_outcome
+from .implement import implement, show_outcome, status
 from .m2_batch import evaluate, review
 from .project001 import CHECKS, PROJECT, SCRIPTS
 from .workspace import snapshot, tree_hash
@@ -111,6 +111,9 @@ def main():
     planned.add_argument("--branch", required=True, help="Select one remote branch explicitly.")
     planned.add_argument("--milestone", help="Select or resume the named plan milestone.")
     planned.add_argument("--push", action="store_true", help="Authorize a normal fast-forward of the selected branch.")
+    saved = commands.add_parser("status", help="Read saved milestone progress and recovery guidance.")
+    saved.add_argument("--branch", required=True, help="Select the target branch.")
+    saved.add_argument("--milestone", help="Show the named saved milestone instead of the most recent one.")
     for command in (run, demonstration):
         command.add_argument("--source-repo", required=True, type=Path, help="Local Git repository with the pinned commit.")
         command.add_argument("--manifest", type=Path, default=PROJECT / "task.json")
@@ -119,6 +122,8 @@ def main():
     try:
         if args.command == "implement":
             return show_outcome(*implement(Path.cwd(), args.branch, args.milestone, args.push))
+        if args.command == "status":
+            return status(Path.cwd(), args.branch, args.milestone)
         if args.command == "live-eval":
             return evaluate(args.source_repo, args.run_root, args.continue_config, args.no_seed)
         if args.command == "review":
@@ -133,7 +138,10 @@ def main():
             return 0
         return 2 if record["outcome"] in ("timeout", "verifier_error", "source_error") else 1
     except KeyboardInterrupt:
-        print("Interrupted. Repeat the run command with the same inputs to resume.", file=sys.stderr)
+        if args.command == "implement":
+            print(f"Interrupted. Run hybrid-coder status --branch {args.branch} or repeat the launch to resume.", file=sys.stderr)
+        else:
+            print("Interrupted. Repeat the run command with the same inputs to resume.", file=sys.stderr)
         return 130
     except (OSError, ValueError, sqlite3.Error, RecursionError) as exc:
         print(f"Error: {exc}", file=sys.stderr)

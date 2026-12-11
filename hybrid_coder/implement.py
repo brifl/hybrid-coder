@@ -8,12 +8,14 @@ import sqlite3
 import time
 
 from .controller import Journal, artifact
-from .live_worker import LiveWorker, settings
+from .live_worker import LiveWorker, WorkerError, settings
 from .m2 import advance_tasks, check_snapshot, current_candidate, safe_run_dir
 from .m2_batch import lock
-from .plan import LIMITS, PLAN_FILE, identifier, load_plan, prompt_for, run_checks
+from .plan import LIMITS, PLAN_FILE, VERIFIER, identifier, load_plan, parse_json, prompt_for, run_checks
 from .plan_git import GitError, commit_candidate, fetch_head, git, publish_commit, target_origin
-from .project001 import PROJECT, sha, unique_keys
+from .plan_status import save_report, summarize
+from .project001 import PROJECT, sha
+from .sandbox import run_isolated
 from .workspace import candidate_diff, export_tree, snapshot, tree_hash
 
 
@@ -37,7 +39,11 @@ def milestone_for(repo, state, head, selected):
         previous = read_record(state / last)
         if previous and (previous.get("state") != "PUBLISHED" or previous.get("commit") == head):
             return last
-    content = json.loads(git(repo, "show", f"{head}:{PLAN_FILE}"), object_pairs_hook=unique_keys)
+    try:
+        raw = git(repo, "show", f"{head}:{PLAN_FILE}")
+    except GitError as error:
+        raise ValueError(f"Commit and push {PLAN_FILE} to the selected branch. It is missing at {head[:12]}.") from error
+    content = parse_json(raw, PLAN_FILE)
     if not isinstance(content, dict):
         raise ValueError("Expected a plan object at the selected revision.")
     return identifier(content.get("milestone"))
@@ -79,7 +85,8 @@ def run_milestone(journal, plan, repo, root, worker, lease):
     advance_tasks(journal, root, plan.tasks, worker, None, LIMITS, lease,
                   lambda task, source, feedback: prompt_for(plan, task, source, feedback),
                   lambda target, tree, groups, results, deadline:
-                  run_checks(journal, plan, target, tree, groups, results, deadline), allow_create=True)
+                  run_checks(journal, plan, target, tree, groups, results, deadline), allow_create=True,
+                  on_verified=lambda task: print(f"Verified task {task.id}", flush=True))
 
     candidate, digest = current_candidate(record, root)
     if candidate != root / "base":
@@ -136,25 +143,56 @@ def publish(journal, repo, root, origin, ref, lease):
     journal.save()
 
 
-def implement(directory, branch, milestone, authorize_push, worker_factory=None):
+def branch_state(directory, branch):
     checkout, ref, origin = target_origin(directory, branch)
     key = sha(json.dumps([origin, ref]).encode())
     state_home = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
-    state = safe_run_dir(state_home / "hybrid-coder/implement" / key, checkout)
+    return safe_run_dir(state_home / "hybrid-coder/implement" / key, checkout), key, ref, origin
+
+
+def status(directory, branch, milestone):
+    state, _, _, _ = branch_state(directory, branch)
+    active = state / "active-milestone"
+    if milestone is None and not active.is_file():
+        print(f"No saved milestone for {branch}. Launch with hybrid-coder implement --branch {branch}.")
+        return 1
+    selected = identifier(milestone if milestone is not None else active.read_text(encoding="utf-8").strip())
+    root = state / selected
+    if not (record := read_record(root)):
+        print(f"No saved milestone {selected} for {branch}.")
+        return 1
+    print(summarize(root, record), end="")
+    return 0
+
+
+def check_environment(target):
+    try:
+        result = run_isolated(target, VERIFIER, ["--preflight"], 5, hide_plan=True)
+    except (OSError, ValueError) as error:
+        raise WorkerError(f"Sandbox preflight failed. {error}") from error
+    if result != (0, b"sandbox ready\n", ""):
+        raise WorkerError("Sandbox preflight failed. Check Bubblewrap, prlimit, and user namespace support in WSL.")
+
+
+def implement(directory, branch, milestone, authorize_push, worker_factory=None):
+    state, key, ref, origin = branch_state(directory, branch)
     with lock(state / "run.lock") as lease, ExitStack() as resources:
         repo = state / "objects.git"
         if not (repo / "HEAD").is_file():
             git(state, "init", "--bare", "--template=", "objects.git")
-        head = fetch_head(repo, origin, ref)
+        try:
+            head = fetch_head(repo, origin, ref)
+        except GitError as error:
+            raise ValueError(f"Could not read origin/{branch}. Confirm that the branch exists and Git access works.") from error
         selected = milestone_for(repo, state, head, milestone)
         root = state / selected
         root.mkdir(mode=0o700, exist_ok=True)
         previous = read_record(root)
         base = previous["binding"]["base"] if previous else head
         if previous and previous.get("state") == "PUBLISHED":
-            return root, previous
+            return save_report(root, previous)
         if previous and previous.get("state") == "BLOCKED":
-            return root, previous
+            return save_report(root, previous)
         if not previous:
             export_tree(repo, base, root / "base", 60)
         plan = load_plan(root / "base")
@@ -164,33 +202,46 @@ def implement(directory, branch, milestone, authorize_push, worker_factory=None)
         journal = Journal(database, binding_for(base, plan, key, ref))
         row = journal.data
         artifact(state / "active-milestone", (selected + "\n").encode())
+        row.setdefault("tasks", [task.id for task in plan.tasks])
         if "base_sha256" not in row:
             row["base_sha256"] = tree_hash(snapshot(root / "base"))
-            journal.save()
+        row["push_requested"] = authorize_push
+        row["remote_head"] = head
+        row.pop("interrupted", None)
+        if row["state"] in ("REMOTE_MOVED", "ENVIRONMENT_BLOCKED", "PUSH_BLOCKED"):
+            row["state"] = "VERIFIED" if row.get("verified") else "RUNNING"
+            row.pop("reason", None)
+        journal.save()
+        resources.callback(save_report, root, row)
         if head != base and not (row.get("verified") and head == row.get("commit")):
             row.update(state="REMOTE_MOVED", outcome="remote_moved", remote_head=head)
             journal.save()
             return root, row
-        if row["state"] == "REMOTE_MOVED":
-            row["state"] = "VERIFIED" if row.get("verified") else "RUNNING"
-            journal.save()
+        if previous:
+            print(f"Resuming {selected} · {len(row.get('tasks_done', []))}/{len(plan.tasks)} tasks verified", flush=True)
         get_worker = ready_worker(journal, resources, worker_factory or (lambda: LiveWorker(settings())))
-        run_milestone(journal, plan, repo, root, get_worker, lease)
-        if row.get("verified") and plan.review == "mechanical" and authorize_push:
-            check_snapshot(root / "verified", row["final_sha256"])
-            publish(journal, repo, root, origin, ref, lease)
+        try:
+            if not row.get("verified"):
+                check_environment(root / "base")
+            run_milestone(journal, plan, repo, root, get_worker, lease)
+            if row.get("verified") and plan.review == "mechanical" and authorize_push:
+                check_snapshot(root / "verified", row["final_sha256"])
+                try:
+                    publish(journal, repo, root, origin, ref, lease)
+                except GitError as error:
+                    row.update(state="PUSH_BLOCKED", outcome="push_not_confirmed", reason=str(error))
+                    journal.save()
+        except WorkerError as error:
+            row.update(state="ENVIRONMENT_BLOCKED", outcome="environment", reason=str(error))
+            journal.save()
+        except KeyboardInterrupt:
+            row["interrupted"] = True
+            journal.save()
+            raise
         return root, row
 
 
 def show_outcome(root, row):
-    print(f"{row['state']} · milestone {row['binding']['milestone']} · {row['submissions']} submissions")
-    print(f"Run records: {root}")
-    if commit := row.get("commit"):
-        print(f"Candidate: {commit}")
-    messages = {"VERIFIED": "Use --push to authorize publication of this verified commit.",
-                "IN_REVIEW": "The pinned plan requires independent review.",
-                "REMOTE_MOVED": "The selected remote branch changed from the pinned base.",
-                "PUSH_BLOCKED": "The push could not be confirmed. Repeat after checking Git access."}
-    if message := messages.get(row["state"], row.get("reason")):
-        print(message)
+    print(summarize(root, row), end="")
+    print(f"Report: {root / 'report.md'}")
     return 0 if row["state"] in ("PUBLISHED", "VERIFIED") else 1

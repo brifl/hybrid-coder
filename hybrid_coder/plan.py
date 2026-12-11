@@ -56,8 +56,13 @@ def path_name(value):
 
 
 def fields(obj, required):
-    if not isinstance(obj, dict) or obj.keys() != set(required.split()):
-        raise ValueError(f"Expected fields {required}.")
+    expected = set(required.split())
+    if not isinstance(obj, dict):
+        raise ValueError(f"Expected an object with fields {required}.")
+    if obj.keys() != expected:
+        missing = ", ".join(sorted(expected - obj.keys())) or "none"
+        unknown = ", ".join(sorted(obj.keys() - expected)) or "none"
+        raise ValueError(f"Missing fields: {missing}. Unknown fields: {unknown}.")
     return obj
 
 
@@ -90,11 +95,29 @@ def indexed(entries, required):
     return index
 
 
+def read_pinned(base, relative):
+    try:
+        return (base / relative).read_text(encoding="utf-8")
+    except (FileNotFoundError, IsADirectoryError) as error:
+        raise ValueError(f"{relative} must be a file committed to the selected remote revision.") from error
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{relative} must be UTF-8 text.") from error
+
+
+def parse_json(data, name):
+    try:
+        return json.loads(data, object_pairs_hook=unique_keys)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"{name} has invalid JSON at line {error.lineno}, column {error.colno}.") from error
+    except ValueError as error:
+        raise ValueError(f"{name}: {error}") from error
+
+
 def fixture(base, relative):
     path = path_name(relative)
     if not path.startswith(".hybrid/checks/"):
         raise ValueError("Trusted CLI fixtures must be under .hybrid/checks/.")
-    spec = fields(json.loads((base / path).read_bytes(), object_pairs_hook=unique_keys), "entrypoint cases")
+    spec = fields(parse_json(read_pinned(base, path), path), "entrypoint cases")
     entry = path_name(spec["entrypoint"])
     if entry.split("/")[0].casefold() == ".hybrid" or not entry.endswith(".py"):
         raise ValueError("Choose a Python file outside the plan directory for the CLI check.")
@@ -110,12 +133,12 @@ def fixture(base, relative):
     return {"entrypoint": entry, "cases": tuple(cases.values())}
 
 
-def load_plan(base):
-    raw = json.loads((base / PLAN_FILE).read_bytes(), object_pairs_hook=unique_keys)
+def _load_plan(base):
+    raw = parse_json(read_pinned(base, PLAN_FILE), PLAN_FILE)
     fields(raw, "version milestone design_docs acceptance tasks checks review")
     if type(raw["version"]) is not int or raw["version"] != 1 or raw["review"] not in ("mechanical", "targeted"):
         raise ValueError("Use plan version 1 and a mechanical or targeted review policy.")
-    design = {path: text((base / path).read_text(encoding="utf-8"))
+    design = {path: text(read_pinned(base, path))
               for path in distinct(raw["design_docs"], path_name)}
     if any(PurePosixPath(path).parts[:2] == (".hybrid", "checks") or path == PLAN_FILE for path in design):
         raise ValueError("Design docs must be separate from the plan and check fixtures.")
@@ -129,7 +152,10 @@ def load_plan(base):
         covers = distinct(item["covers"], identifier)
         if not set(covers) <= acceptance.keys():
             raise ValueError("Check coverage refers to an unknown criterion.")
-        checks[key] = {**fixture(base, item["fixture"]), "covers": covers}
+        try:
+            checks[key] = {**fixture(base, item["fixture"]), "covers": covers}
+        except ValueError as error:
+            raise ValueError(f"Check {key}: {error}") from error
         covered.update(covers)
     if covered != acceptance.keys():
         raise ValueError("Every acceptance criterion needs milestone check coverage.")
@@ -151,12 +177,26 @@ def load_plan(base):
         if (base / path).is_dir() or any(parent.as_posix() in paths or (base / parent).is_file()
                                          for parent in PurePosixPath(path).parents):
             raise ValueError("Worker write paths must name files with directory parents.")
-    available = {p for p in base.rglob("*") if p.is_file()}
+    available = {path.relative_to(base).as_posix() for path in base.rglob("*") if path.is_file()}
     for task in plan.tasks:
-        if any(base / path not in available and path not in task.write_paths for path in task.context):
-            raise ValueError(f"Missing declared source context for task {task.id}.")
-        available.update(base / path for path in task.write_paths)
+        if missing := next((path for path in task.context if path not in available and path not in task.write_paths), None):
+            raise ValueError(f"Task {task.id} refers to unavailable context {missing}. Commit it or move its creating task earlier.")
+        available.update(task.write_paths)
+        for group in task.checks:
+            entry = plan.checks[group]["entrypoint"]
+            if entry not in available:
+                raise ValueError(f"Task {task.id} runs check {group} before {entry} is available.")
+    for group, check in plan.checks.items():
+        if check["entrypoint"] not in available:
+            raise ValueError(f"Final check {group} uses unavailable entrypoint {check['entrypoint']}.")
     return plan
+
+
+def load_plan(base):
+    try:
+        return _load_plan(base)
+    except (ValueError, RecursionError) as error:
+        raise ValueError(f"Invalid plan at {PLAN_FILE}: {error}") from error
 
 
 def prompt_for(plan, task, source, feedback):
@@ -184,7 +224,7 @@ def run_checks(journal, plan, target, digest, groups, results, deadline):
                 raise ValueError("Saved check targets another candidate.")
             continue
         check_snapshot(target, digest)
-        journal.data["state"] = "CHECKING"
+        journal.data.update(state="CHECKING", current_check=group)
         journal.save()
         print(f"Checking {group}", flush=True)
         profile = plan.checks[group]
@@ -205,11 +245,12 @@ def run_checks(journal, plan, target, digest, groups, results, deadline):
             if (exit_code, stdout, stderr) != (case["exit"], case["stdout"].encode(), case["stderr"]):
                 failure = {"case": f"{group}/{case['id']} with args {case['args']!r} and stdin {case['stdin'][:200]!r}",
                            "expected": f"exit {case['exit']}, stdout {case['stdout'][:220]!r}, stderr {case['stderr'][:220]!r}",
-                           "observed": f"exit {exit_code}, stdout {stdout[:220]!r}, stderr {stderr[:220]!r}"}
+                           "observed": f"exit {exit_code}, stdout {stdout[:220]!r}, stderr tail {stderr[-400:]!r}"}
                 failures.append(failure)
         check_snapshot(target, digest)
         count = len(profile["cases"])
         results[group] = {"status": "failed" if failures else "passed", "passed": count - len(failures),
                           "ran": count, "failures": failures, "candidate_sha256": digest}
+        journal.data.pop("current_check", None)
         journal.save()
     return True

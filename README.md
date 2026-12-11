@@ -2,7 +2,7 @@
 
 A coding workflow for developers who want their GPU to finish routine projects while they work on something else. Start a bounded project once from VS Code. Qwen makes the approved changes, runs checks through a controller, repairs failures and returns a diff or a specific blocker. A frontier model can supply a plan or review when its judgment is worth the subscription usage.
 
-**Status · Plan-to-push CLI.** Install `hybrid-coder` to run a committed Python milestone through Qwen, independent checks, and an authorized fast-forward push. [Install and first run](docs/plan-to-push.md)
+**Status · Plan-to-push CLI.** Install `hybrid-coder` to run a committed Python milestone through Qwen, independent checks, and an authorized fast-forward push. [Quickstart](docs/quickstart.md)
 
 ## What we want to learn
 
