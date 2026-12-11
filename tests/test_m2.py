@@ -17,7 +17,7 @@ from hybrid_coder.sandbox import run_isolated
 
 
 @contextlib.contextmanager
-def endpoint(replies, delay=0):
+def endpoint(replies, delay=0, *, authorize=None):
     posts = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -31,10 +31,21 @@ def endpoint(replies, delay=0):
             with contextlib.suppress(BrokenPipeError, ConnectionResetError):
                 self.wfile.write(data)
 
+        def allowed(self):
+            if authorize is None or authorize(self.headers):
+                return True
+            self.send_response(403)
+            self.end_headers()
+            self.wfile.write(b"private gateway error")
+            return False
+
         def do_GET(self):
-            self.send_json({"data": [{"id": "qwen-test-fixture"}]})
+            if self.allowed():
+                self.send_json({"data": [{"id": "qwen-test-fixture"}]})
 
         def do_POST(self):
+            if not self.allowed():
+                return
             payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             posts.append(payload)
             text = replies[len(posts) - 1]

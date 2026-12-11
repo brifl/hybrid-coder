@@ -1,11 +1,19 @@
 """Summarize saved milestone receipts without contacting Git or the worker."""
 
+import os
 import shlex
 
 from .controller import artifact
+from .live_worker import access_hint
 
 
-def summarize(root, row):
+def red(message, stream):
+    if stream is not None and stream.isatty() and not os.environ.get("NO_COLOR"):
+        return f"\033[1;31m{message}\033[0m"
+    return message
+
+
+def summarize(root, row, *, terminal=None):
     binding = row["binding"]
     branch = binding["branch"].removeprefix("refs/heads/")
     milestone = binding["milestone"]
@@ -20,7 +28,18 @@ def summarize(root, row):
         state = "FINAL_CHECKS_PENDING"
     command = f"hybrid-coder implement --branch {shlex.quote(branch)} --milestone {shlex.quote(milestone)}"
     resume = command + (" --push" if row.get("push_requested") else "")
-    lines = [f"{state} · {milestone} · {branch}", "", f"Pinned base: `{binding['base']}`"]
+    lines = [f"{state} · {milestone} · {branch}"]
+    reason = row.get("reason") or {
+        "REMOTE_MOVED": "The remote branch changed. Publication stopped to preserve the candidate.",
+        "PUSH_BLOCKED": "Git did not confirm publication of the verified commit.",
+    }.get(state)
+    if reason:
+        lines.append(red(f"ERROR: {reason}", terminal))
+        if hint := access_hint(reason):
+            lines.append(hint)
+    if state == "ENVIRONMENT_BLOCKED" and not row["submissions"]:
+        lines.append("Stopped before the first task. No project source was sent to the model.")
+    lines.extend(("", f"Pinned base: `{binding['base']}`"))
     if remote := row.get("remote_head"):
         lines.append(f"Last observed remote head: `{remote}`")
     if commit := row.get("commit"):
@@ -43,17 +62,18 @@ def summarize(root, row):
         lines.extend(("", f"First task failure: {case}."))
     if final_failure := row.get("first_final_failure"):
         lines.extend(("", f"Final failure: {final_failure['case'].split(' with args', 1)[0]}."))
-    if reason := row.get("reason"):
-        lines.extend(("", reason))
+    retry = (f"Repeat your original start script command to reuse `.env`. "
+             f"For a direct CLI run, repeat `{resume}`." if row.get("push_requested") else f"Repeat `{resume}`.")
     recovery = {
         "VERIFIED": f"Authorize publication with `{command} --push`.",
         "IN_REVIEW": "Inspect the candidate diff and final receipts for independent review.",
         "REMOTE_MOVED": ("Review the preserved candidate. Commit an updated plan with a new milestone ID on the current "
                          "remote branch, then launch that ID to verify against the new base."),
-        "PUSH_BLOCKED": f"Check Git access, then retry `{resume}` to reconcile the remote tip.",
-        "ENVIRONMENT_BLOCKED": f"Correct the environment issue above, then resume with `{resume}`.",
+        "PUSH_BLOCKED": f"Check Git access. {retry}",
+        "ENVIRONMENT_BLOCKED": ("Check setup from the Hybrid Coder directory with "
+                                f"`./hybrid-coder-start.sh --check`. {retry}"),
         "BLOCKED": "Inspect the saved attempt and check receipts before preparing a new milestone.",
-        "INTERRUPTED": f"Resume with `{resume}`. Completed task receipts will be reused.",
+        "INTERRUPTED": f"{retry} Completed task receipts will be reused.",
         "PUBLISHED": "The remote confirmed the verified commit.",
     }
     lines.extend(("", recovery.get(state, f"Resume with `{resume}` if the launch has stopped."), "", f"Run records: {root}"))

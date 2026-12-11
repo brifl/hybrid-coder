@@ -12,7 +12,9 @@ import sys
 
 from .controller import trial
 from .implement import implement, show_outcome, status
+from .live_worker import access_hint
 from .m2_batch import evaluate, review
+from .plan_status import red
 from .project001 import CHECKS, PROJECT, SCRIPTS
 from .workspace import snapshot, tree_hash
 
@@ -90,8 +92,14 @@ def interrupt(_signum, _frame):
     raise KeyboardInterrupt
 
 
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(2, red(f"ERROR: {message}", sys.stderr) + "\n")
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = Parser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="Start or resume one trial.")
     run.add_argument("--run-dir", required=True, type=Path)
@@ -115,7 +123,9 @@ def main():
     saved.add_argument("--branch", required=True, help="Select the target branch.")
     saved.add_argument("--milestone", help="Show the named saved milestone instead of the most recent one.")
     starter = commands.add_parser("start", help="Update checkouts and launch the target plan using .env defaults.")
-    starter.add_argument("repo_url", help="Target repository URL. Defaults are read from Hybrid Coder's .env.")
+    starter.add_argument("--check", action="store_true",
+                         help="Check .env, sandbox and live chat. Optionally validate the remote plan. Never launch or push.")
+    starter.add_argument("repo_url", nargs="?", help="Target repository URL. Required for launch.")
     for command in (run, demonstration):
         command.add_argument("--source-repo", required=True, type=Path, help="Local Git repository with the pinned commit.")
         command.add_argument("--manifest", type=Path, default=PROJECT / "task.json")
@@ -124,7 +134,9 @@ def main():
     try:
         if args.command == "start":
             from .start import start
-            return start(args.repo_url)
+            if not args.repo_url and not args.check:
+                starter.error("Supply a target repository URL or use --check to test setup.")
+            return start(args.repo_url, check=args.check)
         if args.command == "implement":
             return show_outcome(*implement(Path.cwd(), args.branch, args.milestone, args.push))
         if args.command == "status":
@@ -149,11 +161,13 @@ def main():
             print("Interrupted. Repeat the run command with the same inputs to resume.", file=sys.stderr)
         return 130
     except (OSError, ValueError, sqlite3.Error, RecursionError) as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+        print(red(f"ERROR: {exc}", sys.stderr), file=sys.stderr)
+        if hint := access_hint(str(exc)):
+            print(hint, file=sys.stderr)
         return 2
 
 
 if __name__ == "__main__":
     if sys.version_info < (3, 11) or os.name != "posix":
-        raise SystemExit("Use Python 3.11+ on Linux or WSL2.")
+        raise SystemExit(red("Use Python 3.11+ on Linux or WSL2.", sys.stderr))
     raise SystemExit(main())

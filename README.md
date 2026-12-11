@@ -1,10 +1,16 @@
 # Hybrid Coder
 
-A coding workflow for developers who want their GPU to finish routine projects while they work on something else. Start a bounded project once from VS Code. Qwen makes the approved changes, runs checks through a controller, repairs failures and returns a diff or a specific blocker. A frontier model can supply a plan or review when its judgment is worth the subscription usage.
+Run a Python milestone from a Linux or WSL terminal. A local model proposes edits and repairs. Hybrid Coder checks the changes in isolation and either publishes the verified commit or explains where it stopped.
 
-**Status · Plan-to-push CLI.** Install `hybrid-coder` to run a committed Python milestone through Qwen, independent checks, and an authorized fast-forward push. [Quickstart](docs/quickstart.md)
+## Start with your role
 
-Clone this repository, copy `.env.example` to `.env`, and set your model URL. Then launch a target with `./hybrid-coder-start.sh REPO_URL`. It updates both checkouts and runs the current milestone on `main` with push enabled. The default target root is `/mnt/c/src/`.
+| Role | Read this first |
+| --- | --- |
+| Human operator | [Quickstart](docs/quickstart.md) for setup, one-command launch, status and resume |
+| Frontier LLM | [Project setup and document review](docs/frontier-setup.md) for exactly what to write, validate and hand back |
+| Local coder LLM | [Task and response instructions](docs/local-coder.md) included in every plan task and repair |
+
+From the Hybrid Coder checkout, `./hybrid-coder-start.sh --check REPO_URL` validates the remote plan, sandbox and model connection without starting work. **`./hybrid-coder-start.sh REPO_URL`** launches the current milestone on `main` with push enabled. The default target root is `/mnt/c/src/`.
 
 ## What we want to learn
 
@@ -22,7 +28,7 @@ How much design guidance does a smaller model need to finish real changes with l
 
 For a routine local job, the design targets one start, zero per-file confirmations and zero automatic frontier calls. The first experiment measures how much extra guidance helps Qwen.
 
-## Start here
+## Reference
 
 | Goal | Read |
 | --- | --- |

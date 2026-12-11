@@ -22,6 +22,16 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def access_hint(reason):
+    if not reason.startswith(("/models ", "/chat/completions ")):
+        return ""
+    if "HTTP 401" in reason or "HTTP 403" in reason:
+        return ("Model access was denied. Check HYBRID_CODER_BASE_URL (including /v1), "
+                "HYBRID_CODER_API_KEY if required, and the gateway's access rules. "
+                "GITHUB_TOKEN only authenticates Git.")
+    return "Check that the model server is reachable from WSL at HYBRID_CODER_BASE_URL including /v1."
+
+
 def settings(continue_config=None):
     config = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "hybrid-coder/settings.json"
     local = json.loads(config.read_bytes()) if config.is_file() else {}
@@ -55,7 +65,7 @@ def settings(continue_config=None):
 
 
 def request(config, endpoint, payload, timeout):
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", "User-Agent": "Hybrid-Coder/1.0"}
     if config["key"]:
         headers["Authorization"] = "Bearer " + config["key"]
     body = json.dumps(payload).encode() if payload is not None else None

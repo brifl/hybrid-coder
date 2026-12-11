@@ -2,7 +2,7 @@
 
 Install the launcher from the Hybrid Coder checkout on Linux or WSL2. You need Python 3.11+, Git, Bubblewrap, and `prlimit`.
 
-The [quickstart](quickstart.md) uses `hybrid-coder-start.sh REPO_URL` to install or update the tool, update the target checkout, and launch using `.env` defaults. The commands below are also available for direct control.
+The [human quickstart](quickstart.md) uses `hybrid-coder-start.sh REPO_URL` to install or update the tool, update the target checkout, and launch using `.env` defaults. Give the [frontier setup guide](frontier-setup.md) to the LLM preparing the project. The commands below are for direct control and do not load the launcher's `.env`.
 
 ```bash
 mkdir -p "$HOME/.local/bin"

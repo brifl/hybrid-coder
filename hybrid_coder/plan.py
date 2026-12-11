@@ -7,11 +7,12 @@ import re
 import time
 
 from .m2 import check_snapshot
-from .project001 import PROJECT, unique_keys
+from .project001 import ROOT, unique_keys
 from .sandbox import run_isolated
 
 
 PLAN_FILE = ".hybrid/plan.json"
+CODER_GUIDE = ROOT / "docs/local-coder.md"
 VERIFIER = Path(__file__).with_name("plan_probe.py")
 LIMITS = {"candidate_submissions": 3, "elapsed_seconds": 600, "automatic_frontier_requests": 0}
 
@@ -211,9 +212,7 @@ def prompt_for(plan, task, source, feedback):
     if feedback:
         parts.append(f"Repair the first issue.\nCase: {feedback['case']}\nExpected: {feedback['expected']}\n"
                      f"Observed: {feedback['observed']}")
-    parts.extend(((PROJECT / "response.md").read_text(encoding="utf-8"),
-                  'For a new allowed file use {"op":"create","path":"<path>","content":"<file contents>"} '
-                  "as an edit entry."))
+    parts.append(CODER_GUIDE.read_text(encoding="utf-8"))
     return "\n\n".join(parts)
 
 

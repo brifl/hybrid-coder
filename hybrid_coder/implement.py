@@ -5,16 +5,17 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import sys
 import time
 
 from .controller import Journal, artifact
 from .live_worker import LiveWorker, WorkerError, settings
 from .m2 import advance_tasks, check_snapshot, current_candidate, safe_run_dir
 from .m2_batch import lock
-from .plan import LIMITS, PLAN_FILE, VERIFIER, identifier, load_plan, parse_json, prompt_for, run_checks
+from .plan import CODER_GUIDE, LIMITS, PLAN_FILE, VERIFIER, identifier, load_plan, parse_json, prompt_for, run_checks
 from .plan_git import GitError, commit_candidate, fetch_head, git, publish_commit, target_origin
 from .plan_status import save_report, summarize
-from .project001 import PROJECT, sha
+from .project001 import sha
 from .sandbox import run_isolated
 from .workspace import candidate_diff, export_tree, snapshot, tree_hash
 
@@ -53,7 +54,23 @@ def binding_for(base, plan, origin_key, ref):
     return {"base": base, "milestone": plan.milestone, "origin": origin_key, "branch": ref,
             "limits": LIMITS, "actor": os.getuid(), "write_paths": plan.write_paths,
             "controller": {path.name: sha(path.read_bytes()) for path in Path(__file__).parent.glob("*.py")},
-            "response_sha256": sha((PROJECT / "response.md").read_bytes())}
+            "response_sha256": sha(CODER_GUIDE.read_bytes())}
+
+
+def open_journal(database, binding, previous, root):
+    # A setup failure can be fixed by updating the controller itself. No work
+    # from an older controller may be reused after a submission or check.
+    if (previous and previous["state"] == "ENVIRONMENT_BLOCKED" and previous["binding"] != binding
+            and not previous["submissions"] and not previous["attempts"] and not previous.get("tasks_done")
+            and not any(previous["checks"].values()) and not previous.get("worker") and not previous.get("commit")
+            and previous["binding"] | {"controller": binding["controller"],
+                                       "response_sha256": binding["response_sha256"]} == binding):
+        check_snapshot(root / "base", previous["base_sha256"])
+        journal = Journal(database, previous["binding"])
+        journal.data["binding"] = binding
+        print("Retrying setup with the updated controller. No submissions to repeat.", flush=True)
+        return journal
+    return Journal(database, binding)
 
 
 def ready_worker(journal, stack, factory):
@@ -62,6 +79,7 @@ def ready_worker(journal, stack, factory):
     def get():
         nonlocal worker
         if worker is None:
+            print("Checking model access (/models)", flush=True)
             worker = factory()
             existing = journal.data.get("worker")
             if existing is not None and existing != worker.identity:
@@ -161,7 +179,7 @@ def status(directory, branch, milestone):
     if not (record := read_record(root)):
         print(f"No saved milestone {selected} for {branch}.")
         return 1
-    print(summarize(root, record), end="")
+    print(summarize(root, record, terminal=sys.stdout), end="")
     return 0
 
 
@@ -199,7 +217,7 @@ def implement(directory, branch, milestone, authorize_push, worker_factory=None)
         if plan.milestone != selected:
             raise ValueError("Requested milestone is absent from the selected remote revision.")
         database = resources.enter_context(closing(sqlite3.connect(root / "record.sqlite3")))
-        journal = Journal(database, binding_for(base, plan, key, ref))
+        journal = open_journal(database, binding_for(base, plan, key, ref), previous, root)
         row = journal.data
         artifact(state / "active-milestone", (selected + "\n").encode())
         row.setdefault("tasks", [task.id for task in plan.tasks])
@@ -242,6 +260,6 @@ def implement(directory, branch, milestone, authorize_push, worker_factory=None)
 
 
 def show_outcome(root, row):
-    print(summarize(root, row), end="")
+    print(summarize(root, row, terminal=sys.stdout), end="")
     print(f"Report: {root / 'report.md'}")
     return 0 if row["state"] in ("PUBLISHED", "VERIFIED") else 1

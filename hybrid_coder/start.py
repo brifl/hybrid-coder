@@ -11,9 +11,13 @@ import sys
 import tempfile
 from urllib.parse import urlsplit
 
-from .plan import PLAN_FILE, identifier, parse_json
-from .plan_git import GitError, git, remote_location, target_origin
+from .implement import branch_state, check_environment, read_record
+from .live_worker import LiveWorker, settings
+from .m2_batch import lock, probe
+from .plan import PLAN_FILE, identifier, load_plan, parse_json
+from .plan_git import GitError, fetch_head, git, remote_location, target_origin
 from .project001 import ROOT
+from .workspace import export_tree
 
 
 ENV_KEYS = {"HYBRID_CODER_ROOT", "HYBRID_CODER_BASE_URL", "HYBRID_CODER_API_KEY",
@@ -73,7 +77,7 @@ def target_path(origin, root):
 def update_checkout(checkout, branch, *, controller=False):
     if git(checkout, "status", "--porcelain").strip():
         if controller:
-            print("Hybrid Coder has local edits; using the installed working copy.", flush=True)
+            print("Using your local Hybrid Coder edits. Skipping the controller update.", flush=True)
             return
         raise ValueError(f"{checkout} has local changes. Commit or stash them, then run the start script again.")
     git(checkout, "fetch", "--no-tags", "--no-recurse-submodules", "origin",
@@ -83,7 +87,7 @@ def update_checkout(checkout, branch, *, controller=False):
     if controller and local != remote:
         ancestor = git(checkout, "merge-base", "HEAD", f"refs/remotes/origin/{branch}").strip()
         if ancestor == remote:
-            print("Hybrid Coder has local commits; using the installed revision.", flush=True)
+            print("Using your local Hybrid Coder commits. Skipping the controller update.", flush=True)
             return
     git(checkout, "switch", branch)
     ahead = git(checkout, "rev-list", "--count", f"refs/remotes/origin/{branch}..HEAD").strip()
@@ -92,7 +96,7 @@ def update_checkout(checkout, branch, *, controller=False):
     git(checkout, "merge", "--ff-only", f"refs/remotes/origin/{branch}")
 
 
-def ensure_checkout(origin, destination, branch):
+def checkout_origin(origin, destination, branch):
     if destination.exists() or destination.is_symlink():
         try:
             checkout, _, actual = target_origin(destination, branch)
@@ -100,6 +104,12 @@ def ensure_checkout(origin, destination, branch):
             raise ValueError(f"{destination} is not a checkout with an origin. Change HYBRID_CODER_ROOT in .env.") from error
         if checkout != destination.resolve() or repo_identity(actual) != repo_identity(origin):
             raise ValueError(f"{destination} belongs to another repository. Change HYBRID_CODER_ROOT in .env.")
+        return actual
+    return None
+
+
+def ensure_checkout(origin, destination, branch):
+    if checkout_origin(origin, destination, branch):
         print(f"Updating target in {destination}", flush=True)
         update_checkout(destination, branch)
         return
@@ -147,20 +157,57 @@ def git_credentials():
                     os.environ[key] = value
 
 
-def start(repo_url):
+def check_setup(branch, origin, destination):
+    with tempfile.TemporaryDirectory(prefix="hybrid-check-") as temporary:
+        root = Path(temporary)
+        target = root / "target"
+        if origin:
+            existing = checkout_origin(origin, destination, branch)
+            print(f"Checking the committed plan on {branch}", flush=True)
+            repo = root / "objects.git"
+            git(root, "init", "--bare", "--template=", repo.name)
+            with git_credentials():
+                head = fetch_head(repo, existing or origin, f"refs/heads/{branch}")
+            export_tree(repo, head, target, 60)
+            plan = load_plan(target)
+            if existing:
+                state, _, _, _ = branch_state(destination, branch)
+                saved = read_record(state / plan.milestone)
+                if saved and head not in (saved["binding"]["base"], saved.get("commit")):
+                    raise ValueError(f"Milestone {plan.milestone} is pinned to {saved['binding']['base'][:12]}. "
+                                     f"Use a new milestone ID for {head[:12]} on {branch}.")
+            print(f"Plan OK · {plan.milestone} · {head} · {len(plan.tasks)} tasks · review {plan.review}", flush=True)
+        else:
+            (target / ".hybrid").mkdir(parents=True)
+        check_environment(target)
+        print("Sandbox OK. Checking /models and a short /chat/completions request.", flush=True)
+        worker = LiveWorker(settings(), no_seed=True)
+        digest = worker.identity["origin_digest"]
+        with lock(Path.home() / ".cache/hybrid-coder/leases" / digest) as lease:
+            probe(worker, root, lease)
+    print("Setup check passed. No project source sent, no tasks started, no push attempted.")
+    return 0
+
+
+def start(repo_url, *, check=False):
+    overrides = ENV_KEYS.intersection(os.environ)
     load_env(ROOT / ".env")
+    if overrides:
+        print("Shell settings take precedence over .env for " + ", ".join(sorted(overrides)), flush=True)
     root = Path(os.environ.get("HYBRID_CODER_ROOT") or "/mnt/c/src/").expanduser().resolve()
     branch = os.environ.get("HYBRID_CODER_BRANCH") or "main"
     for command in ("git", "bwrap", "prlimit"):
         if not shutil.which(command):
             raise ValueError(f"Install git, bubblewrap and util-linux in WSL. Missing command {command}.")
     git(ROOT, "check-ref-format", f"refs/heads/{branch}")
-    origin = remote_location(repo_url, Path.cwd())
-    destination = target_path(origin, root)
-    if destination.resolve() == ROOT:
-        raise ValueError("Choose a target checkout separate from the Hybrid Coder installation.")
-    root.mkdir(parents=True, exist_ok=True)
     try:
+        origin = remote_location(repo_url, Path.cwd()) if repo_url else None
+        destination = target_path(origin, root) if origin else None
+        if destination and destination.resolve() == ROOT:
+            raise ValueError("Choose a target checkout separate from the Hybrid Coder installation.")
+        if check:
+            return check_setup(branch, origin, destination)
+        root.mkdir(parents=True, exist_ok=True)
         with git_credentials():
             print("Checking for Hybrid Coder updates", flush=True)
             update_checkout(ROOT, "main", controller=True)

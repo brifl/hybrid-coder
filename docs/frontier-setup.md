@@ -1,0 +1,71 @@
+# Frontier LLM · prepare a project for Hybrid Coder
+
+**Your job is to make the next task unambiguous for a fresh local coder.** Correct the target project's design, plan and independent checks within the human's scope. Leave application code for the local coder. Stop before launching the milestone. The normal launch authorizes a push.
+
+You can do the document review from this file and the target files alone. If you cannot run commands in the human's WSL environment, label the workstation and remote checks **unverified**. Never request the contents of `.env`, tokens, provider replies or private run databases.
+
+## 1. Find what the coder will actually see
+
+1. Read the target's `AGENTS.md`, README, requested milestone, `.hybrid/plan.json`, every file in `design_docs` and every check fixture. Compare them with the human's latest decisions. Preserve unrelated edits.
+2. Each task starts with a fresh context. The controller sends that task's objective, allowed paths, criteria covered by its checks, **all listed design docs**, the current text of `context` and `write_paths`, and [the local coder instructions](local-coder.md). A repair also gets the first failure. A README, project instructions, a linked page or a previous conversation is invisible unless its contents are explicitly included.
+3. Put every required behavior in the listed design document or task. Specify file and module names, callable signatures, types, defaults, storage format, ordering, edge cases, errors and exact CLI output where applicable. State what each task produces for the next one. Remove contradictions across documents. Return any unresolved product choice as a specific question.
+4. Walk each task in order using only those inputs. Could a coder implement the task and understand a failing check without guessing or reading another file? Include missing source in `context`. Keep secrets, check fixtures, reference answers and setup instructions out of model inputs.
+
+## 2. Make the target commit runnable
+
+Use [the working two-task example](../examples/python-milestone/.hybrid/plan.json), [its contract](../examples/python-milestone/docs/durations.md) and [one fixture](../examples/python-milestone/.hybrid/checks/convert.json). The controller accepts one version 1 Python milestone on the selected remote branch, normally `main`. These are the exact fields.
+
+| Location | Required content |
+| --- | --- |
+| `.hybrid/plan.json` | `version` set to `1`, `milestone`, `design_docs`, `acceptance`, `tasks`, `checks`, `review` |
+| `design_docs` | Nonempty list of committed UTF-8 paths. Keep the contract concise. The whole task prompt must fit 56,000 bytes including source and repair feedback. |
+| Each `acceptance` entry | `id`, `requirement` describing observable behavior. Cover each criterion with at least one check. |
+| Each `tasks` entry | `id`, `objective`, `context` (can be `[]`), `write_paths` (exact files), `checks` (check IDs). Order defines dependencies. No `depends_on` field. Context must exist by that task. Keep design, workflows and checks outside writable paths. |
+| Each `checks` entry | `id`, `profile` set to `python-cli`, `fixture` under `.hybrid/checks/`, `covers` listing criterion IDs. Each task needs a runnable check. The controller repeats all checks at the end, including any final-only checks. |
+| Each fixture | `entrypoint` naming a Python file and `cases` listing objects with `id`, `args` (array of strings), `stdin`, `stdout`, `stderr` (exact strings including newlines), `exit` (integer 0–125). |
+| `review` | Use `targeted` for a review stop. Use `mechanical` only when the human approves automatic publication after verification. Preserve the agreed policy. |
+
+Use unique IDs of 1–64 characters starting with a letter or digit, then letters, digits, `-` or `_`. Use repository-relative paths with forward slashes. Include happy paths, boundary cases and invalid inputs. Independently derive expectations from the contract. Never weaken a check to match a candidate.
+
+Each case runs in a separate network-disabled sandbox with a read-only project, a temporary writable `/tmp` and hidden `.hybrid`. A case cannot rely on state from a previous case. Only the Python CLI profile is available. For behavior it cannot measure, explain the gap and arrange review. The local coder has three submissions and ten minutes per task.
+
+**If a run already pinned a revision, give a changed target revision a new milestone ID**, even for a docs-only correction. Reusing the old ID selects the saved run. If only the workstation configuration changed and the remote revision stayed the same, keep the ID and retry. Never delete run records to force a restart.
+
+## 3. Validate without launching
+
+Run these commands in WSL. Replace the example paths and repository URL. Use two different checkouts. Keep the private `.env` beside the Hybrid Coder launcher.
+
+```bash
+cd /mnt/c/src/hybrid-coder
+target=/mnt/c/src/YOUR_PROJECT
+repo=https://github.com/YOUR_ACCOUNT/YOUR_PROJECT.git
+git -C "$target" status --short --branch
+python3 -B - "$target" <<'PY'
+import sys
+from pathlib import Path
+from hybrid_coder.plan import load_plan
+plan = load_plan(Path(sys.argv[1]))
+print(plan.milestone, len(plan.tasks), plan.review)
+PY
+```
+
+This first check validates the local files, including uncommitted corrections. Commit or push planning files only with permission. If the changes are still local, report that the remote still has the old plan.
+
+For a new installation follow [the human quickstart](quickstart.md). Use Python 3.11+, Git, Bubblewrap and `prlimit`. Check the configured model only with the approved endpoint. Run this from the Hybrid Coder directory to verify the actual remote version.
+
+```bash
+./hybrid-coder-start.sh --check "$repo"
+```
+
+Require exit 0, `Plan OK` with the intended milestone and SHA, `Sandbox OK`, successful model discovery and chat, and `Setup check passed`. Compare the SHA with `git -C "$target" rev-parse HEAD` for a committed revision. The check fetches into temporary storage and sends only a tiny chat probe. It cannot prove push permission, task correctness or application behavior.
+
+## 4. Resolve blockers and hand back control
+
+| Symptom | Next action |
+| --- | --- |
+| Missing plan or unexpected SHA | Check the selected branch, remote and whether the design and fixtures are tracked and pushed. A local change is invisible to launch. |
+| `/models` or `/chat/completions` returns 401 or 403 | Run `./hybrid-coder-start.sh --check` in the same WSL shell. Check the API base including `/v1`, optional model bearer key, shell overrides and gateway access for the Hybrid Coder client. Git credentials are separate. Keep authentication and TLS enabled. |
+| Sandbox error | Check WSL2, `bwrap`, `prlimit` and user namespace support. Keep isolation enabled. |
+| `REMOTE_MOVED` | Preserve the previous run. Reconcile the contract with current remote changes and assign a fresh milestone ID. |
+
+Return the changed paths, remaining ambiguities, validated SHA, milestone, review policy, evidence and any unverified steps. Give the human the single launch command `./hybrid-coder-start.sh REPO_URL` from the Hybrid Coder directory. **Stop here unless separately authorized to run and publish.**

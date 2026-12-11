@@ -10,7 +10,7 @@ from unittest.mock import patch
 from hybrid_coder.live_worker import LiveWorker
 from hybrid_coder.project001 import ROOT
 from hybrid_coder.start import git_credentials, load_env, repo_identity
-from test_m2 import endpoint
+from test_m2 import create, endpoint
 
 
 def git(root, *args):
@@ -68,6 +68,8 @@ class StartTests(unittest.TestCase):
         self.author.mkdir()
         for directory in ("hybrid_coder", "bin", "projects/001-vibe-handoff"):
             shutil.copytree(ROOT / directory, self.author / directory, ignore=shutil.ignore_patterns("__pycache__"))
+        (self.author / "docs").mkdir()
+        shutil.copyfile(ROOT / "docs/local-coder.md", self.author / "docs/local-coder.md")
         for file in ("hybrid-coder-start.sh", ".env.example", ".gitattributes"):
             shutil.copyfile(ROOT / file, self.author / file)
         for file in ("hybrid-coder-start.sh", "bin/hybrid-coder"):
@@ -123,14 +125,96 @@ class StartTests(unittest.TestCase):
             'GITHUB_TOKEN=fixture-private-token\r\n'
         ).encode())
 
-    def launch(self):
-        return subprocess.run([str(self.tool / "hybrid-coder-start.sh"), str(self.target_remote)],
+    def launch(self, *options):
+        return subprocess.run([str(self.tool / "hybrid-coder-start.sh"), *options, str(self.target_remote)],
                               cwd=self.root, env=self.environment, capture_output=True, text=True, timeout=45)
 
-    def test_clone_update_next_milestone_and_repeat_from_one_argument(self):
-        def create(path, code):
-            return json.dumps({"kind": "edit", "edits": [{"op": "create", "path": path, "content": code}]})
+    def test_check_uses_real_transport_without_sending_source_or_starting_a_milestone(self):
+        base = git(self.target_remote, "rev-parse", "main")
+        with endpoint(["OK"], authorize=lambda headers: headers["User-Agent"] == "Hybrid-Coder/1.0") as (_, posts, port):
+            self.configure(port)
+            checked = self.launch("--check")
+            self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+            self.assertIn(f"Plan OK · first · {base}", checked.stdout)
+            self.assertIn("Setup check passed", checked.stdout)
+            self.assertEqual(len(posts), 1)
+            self.assertEqual(posts[0]["messages"], [{"role": "user", "content": "Reply with OK."}])
+            self.assertNotIn("seed", posts[0])
+            self.assertFalse(self.target.exists())
+            self.assertFalse((self.root / "state").exists())
+            self.assertEqual(git(self.target_remote, "rev-parse", "main"), base)
+            git(self.target_author, "rm", "design.md")
+            git(self.target_author, "commit", "-m", "Missing design")
+            git(self.target_author, "push", "origin", "main")
+            invalid = self.launch("--check")
+            self.assertEqual(invalid.returncode, 2)
+            self.assertIn("design.md must be a file committed", invalid.stderr)
+            self.assertEqual(len(posts), 1)
 
+    def test_denied_discovery_is_red_in_terminal_and_resumes_after_update(self):
+        require_key = False
+
+        def authorize(headers):
+            return not require_key or headers.get("Authorization") == "Bearer test-secret"
+
+        with endpoint([create("hello.py", "print('hello')\n")], authorize=authorize) as (_, posts, port):
+            require_key = True
+            self.configure(port)
+            self.environment.pop("NO_COLOR", None)
+            master, slave = os.openpty()
+            try:
+                blocked = subprocess.run([str(self.tool / "hybrid-coder-start.sh"), str(self.target_remote)],
+                                         cwd=self.root, env=self.environment, stdout=slave, stderr=slave, timeout=45)
+                output = os.read(master, 8192).decode()
+            finally:
+                os.close(master)
+                os.close(slave)
+            self.assertEqual(blocked.returncode, 1, output)
+            self.assertIn("\033[1;31mERROR: /models returned HTTP 403.\033[0m", output)
+            self.assertIn("HYBRID_CODER_API_KEY", output)
+            self.assertNotIn("private gateway error", output)
+            self.assertNotIn("fixture-private-token", output)
+            self.assertFalse(posts)
+            report, = (self.root / "state").rglob("report.md")
+            saved = report.read_text()
+            self.assertLess(saved.index("HTTP 403"), saved.index("Pinned base"))
+            self.assertIn("No project source", saved)
+            self.assertIn("--check", saved)
+            self.assertNotIn("\033", saved)
+            self.assertNotIn("private gateway error", saved)
+            denied = self.launch("--check")
+            self.assertEqual(denied.returncode, 2)
+            self.assertIn("ERROR: /models returned HTTP 403.", denied.stderr)
+            self.assertNotIn("\033", denied.stderr)
+            with (self.tool / ".env").open("a") as env:
+                env.write("HYBRID_CODER_API_KEY=test-secret\n")
+            for path in ("hybrid_coder/live_worker.py", "docs/local-coder.md"):
+                with (self.author / path).open("a") as file:
+                    file.write("\n")
+            git(self.author, "commit", "-am", "Controller and worker instructions updated")
+            git(self.author, "push", "origin", "main")
+            resumed = self.launch()
+            self.assertEqual(resumed.returncode, 0, resumed.stdout + resumed.stderr)
+            self.assertIn("Retrying setup", resumed.stdout)
+            self.assertIn("PUBLISHED", resumed.stdout)
+            self.assertEqual(len(posts), 1)
+            self.assertIn("# Local coder", posts[0]["messages"][0]["content"])
+            self.assertNotIn("test-secret", resumed.stdout + resumed.stderr + report.read_text() + str(posts))
+
+    def test_check_rejects_reusing_a_pinned_milestone_for_changed_docs(self):
+        with endpoint([create("hello.py", "print('hello')\n")]) as (_, posts, port):
+            self.configure(port)
+            self.assertEqual(self.launch().returncode, 0)
+            git(self.target_author, "pull", "--ff-only", "origin", "main")
+            (self.target_author / "design.md").write_text("A corrected contract.\n")
+            git(self.target_author, "commit", "-am", "Correct the design without changing the milestone ID")
+            git(self.target_author, "push", "origin", "main")
+            result = self.launch("--check")
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("Use a new milestone ID", result.stderr)
+            self.assertEqual(len(posts), 1)
+
+    def test_clone_update_next_milestone_and_repeat_from_one_argument(self):
         with endpoint([create("hello.py", "print('hello')\n"), create("bye.py", "print('bye')\n")]) as (_, posts, port):
             self.configure(port)
             first = self.launch()

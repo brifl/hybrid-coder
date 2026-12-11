@@ -8,6 +8,8 @@ The local worker under evaluation may edit only the designated files in a dispos
 
 ## Start a session
 
+For **target project setup or documentation corrections**, start with [the frontier LLM guide](docs/frontier-setup.md). The [human quickstart](docs/quickstart.md) covers launch and recovery. The controller sends [the local coder instructions](docs/local-coder.md) with every plan task. Keep implementation of Hybrid Coder itself separate.
+
 1. Read [the README](README.md) and [implementation plan](docs/implementation-plan.md). Identify the requested milestone and inspect the current tree and recent history.
 2. For controller work, read the [work contract](docs/work-contract.md) and [architecture](docs/architecture.md). For model access, read [frontier access](docs/frontier-access.md). For an experiment, read its project brief and pinned task.
 3. Preserve unrelated edits. Keep changes scoped to the requested checkpoint. Use the simplest implementation that demonstrates the required behavior. The roadmap alone does not start a run, authorize spending or grant access to another repository.
@@ -24,4 +26,4 @@ For local execution and editor work, use the [VS Code design](docs/vscode-local-
 
 ## Current starting point
 
-The first development milestone is **M1** in the [implementation plan](docs/implementation-plan.md). Project 001 already has its own offline verifier. A failure on its original target is expected. Keep that baseline reproducible. This repo has no installed VIBE runtime or product CLI yet.
+The plan-to-push CLI runs committed Python milestones. Use `./hybrid-coder-start.sh --check REPO_URL` to validate setup without launching a milestone. Omitting `--check` authorizes a push when the review policy and verification permit it. Keep the M1 offline baseline and M2 evaluation reproducible.

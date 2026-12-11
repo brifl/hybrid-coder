@@ -159,6 +159,22 @@ class ImplementTests(unittest.TestCase):
         self.assertEqual(row["state"], "PUBLISHED")
         self.assertEqual(row["binding"]["base"], base)
 
+    def test_preflight_retry_cannot_change_worker_instructions_after_a_submission(self):
+        self.plan()
+        worker = Worker(self.root, [create("tools/say.py", "print('ok')\n")])
+        with patch("hybrid_coder.implement.commit_candidate", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            implement(self.checkout, "main", None, True, lambda: worker)
+        with patch("hybrid_coder.implement.run_isolated", return_value=(1, b"", "bwrap: probe failed")):
+            _, row = implement(self.checkout, "main", None, True, self.unexpected_worker)
+        self.assertEqual((row["state"], row["submissions"]), ("ENVIRONMENT_BLOCKED", 1))
+        changed = self.root / "changed.md"
+        changed.write_text("Changed instructions")
+        with patch("hybrid_coder.implement.CODER_GUIDE", changed), self.assertRaisesRegex(ValueError, "inputs changed"):
+            implement(self.checkout, "main", None, True, self.unexpected_worker)
+        _, row = implement(self.checkout, "main", None, True, self.unexpected_worker)
+        self.assertEqual(row["state"], "PUBLISHED")
+        self.assertEqual(row["submissions"], 1)
+
     def test_missing_design_file_names_the_pinned_path(self):
         self.plan()
         git(self.checkout, "rm", "design.md")

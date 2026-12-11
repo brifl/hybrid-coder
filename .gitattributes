@@ -1,2 +1,4 @@
 *.sh text eol=lf
 bin/hybrid-coder text eol=lf
+*.md text eol=lf
+*.py text eol=lf

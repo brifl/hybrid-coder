@@ -1,39 +1,53 @@
-# Start a repository
+# Human quickstart
 
-Clone Hybrid Coder once and configure your `.env` in that checkout. Use WSL with Python 3.11+, Git, Bubblewrap, and `prlimit` installed.
-
-```bash
-git clone https://github.com/brifl/hybrid-coder.git
-cd hybrid-coder
-cp .env.example .env
-```
-
-Set `HYBRID_CODER_BASE_URL` in `.env` to your Qwen or OpenAI-compatible model endpoint, including `/v1`. The defaults are:
-
-```dotenv
-HYBRID_CODER_ROOT=/mnt/c/src/
-HYBRID_CODER_BASE_URL=http://127.0.0.1:33335/v1
-HYBRID_CODER_API_KEY=
-GITHUB_TOKEN=
-HYBRID_CODER_BRANCH=main
-HYBRID_CODER_MODEL=
-```
-
-Fill in the API key if your model server requires one. For Git access, use your existing SSH key or credential helper, or set `GITHUB_TOKEN` for an HTTPS GitHub URL. Leave `HYBRID_CODER_MODEL` empty for discovery, or set the exact served model ID when the server lists several models. `.env` is ignored by Git. Values are literal, quoted spaces and Windows line endings are supported, and existing environment variables take precedence.
-
-Run one command with the target repo URL:
+**Already set up?** Run this in WSL from your Hybrid Coder checkout. Replace the URL with your target repository.
 
 ```bash
 ./hybrid-coder-start.sh https://github.com/YOUR_ACCOUNT/YOUR_PROJECT.git
 ```
 
-The script updates Hybrid Coder, installs the launchers in `~/.local/bin`, and clones the target into `/mnt/c/src/YOUR_PROJECT` or fast-forwards its existing checkout. It then launches the milestone in the remote branch's `.hybrid/plan.json`, authorizing a push when checks and the plan's review policy permit it. Repeat the same command to resume. After a milestone is published, commit the next plan with a new milestone ID to `main` and run the same command again.
+This authorizes a push to `main` after all checks pass if the plan uses `mechanical` review. A `targeted` plan stops for review. Repeat the same command to resume. No per-file prompts.
 
-The target repo must have its [plan, design docs and independent checks](plan-to-push.md) committed to `main`. The [sample plan](../examples/python-milestone/.hybrid/plan.json) shows the format. Local target edits or unpublished commits produce a recovery message. Local edits to Hybrid Coder are retained and the script uses that working copy.
+## First time only
 
-The command prints the outcome and the path to `report.md`. For a separate status view, use the installed CLI from the target checkout:
+Use WSL2 with Python 3.11 or newer. On Ubuntu, install missing tools with `sudo apt install python3 git bubblewrap util-linux`. Skip the clone if you already have Hybrid Coder.
+
+```bash
+cd /mnt/c/src
+git clone https://github.com/brifl/hybrid-coder.git
+cd hybrid-coder
+cp -n .env.example .env
+nano .env
+```
+
+Set **`HYBRID_CODER_BASE_URL`** to your approved model API including `/v1`. Use HTTPS or HTTP on loopback. Set `HYBRID_CODER_API_KEY` only if the model needs a bearer key. Leave `HYBRID_CODER_MODEL` empty for discovery unless you need an exact served ID. Git uses your SSH key, credential helper or optional `GITHUB_TOKEN` for GitHub HTTPS. Keep `.env` private. Exported shell variables take precedence.
+
+Have the frontier LLM follow **[docs/frontier-setup.md](frontier-setup.md)** to prepare the target. The plan, design docs and independent checks must be committed and pushed to the selected branch.
+
+## Check setup without starting work
+
+```bash
+./hybrid-coder-start.sh --check https://github.com/YOUR_ACCOUNT/YOUR_PROJECT.git
+```
+
+Look for the expected milestone, SHA and `Setup check passed`. This tests the remote plan, sandbox and one short model chat. It sends no project source and makes no push. Omit the URL to test just the workstation and model.
+
+## After launch
+
+The launcher updates Hybrid Coder, installs commands in `~/.local/bin` and clones or fast-forwards the target under `/mnt/c/src/`. Override the folder or branch with `HYBRID_CODER_ROOT` or `HYBRID_CODER_BRANCH`. The remote branch's `.hybrid/plan.json` selects the milestone. Use a new milestone ID for the next plan.
+
+Read a saved run without contacting the model or remote from the **target** checkout.
 
 ```bash
 cd /mnt/c/src/YOUR_PROJECT
 ~/.local/bin/hybrid-coder status --branch main
 ```
+
+| Result | What to do |
+| --- | --- |
+| `PUBLISHED` | The remote confirmed the tested commit. Fast-forward your local target with `git pull --ff-only` on the selected branch. |
+| `IN_REVIEW` | Inspect the saved diff and final checks. Publication is paused. |
+| `ENVIRONMENT_BLOCKED` | Read the red error first. For HTTP 401 or 403 check model access and gateway permissions. Run `--check` again, then repeat the original launch. |
+| `BLOCKED`, `PUSH_BLOCKED` or `REMOTE_MOVED` | Follow the recovery instructions in the report. Keep the saved run. |
+
+Errors are red in a terminal. Redirected output, saved reports and terminals with `NO_COLOR=1` use plain text.
