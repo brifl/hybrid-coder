@@ -43,10 +43,10 @@ From the same target checkout and state environment, check progress or read the 
 hybrid-coder status --branch main --milestone duration-tools
 ```
 
-The terminal prints `Verified task converter` once that receipt is saved. To rehearse recovery, press Ctrl-C after the receipt and rerun with the same milestone and endpoint settings.
+The terminal prints `Verified task converter` once that receipt is saved. To rehearse recovery, interrupt at that receipt and rerun with the same milestone and endpoint settings. If the interrupt lands during a model call whose reply never reaches disk, the controller records the request as uncertain.
 
 ```bash
 hybrid-coder implement --branch main --milestone duration-tools --push
 ```
 
-Open `report.md` in the run directory printed by the command. It contains the pinned base, verified task counts, final checks, candidate commit and push outcome. If it says `REMOTE_MOVED`, inspect the preserved candidate, then commit an updated plan with a new milestone ID on the current remote tip and launch that ID. A targeted-review plan stops with a candidate for inspection. See the [plan format](plan-to-push.md) to prepare your own milestone.
+Open `report.md` in the run directory printed by the command. It contains the pinned base, verified task counts, final checks, candidate commit and push outcome. If it says `REMOTE_MOVED`, inspect the preserved candidate, then commit an updated plan with a new milestone ID on the current remote tip and launch that ID. A targeted-review plan stops with a candidate for inspection. See the [plan format](plan-to-push.md) to prepare your own milestone and the [readiness evidence](release-readiness.md) for the observed rehearsal results.
