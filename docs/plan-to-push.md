@@ -1,0 +1,41 @@
+# Run a committed plan
+
+Install the launcher from the Hybrid Coder checkout on Linux or WSL2. You need Python 3.11+, Git, Bubblewrap, and `prlimit`.
+
+```bash
+mkdir -p "$HOME/.local/bin"
+ln -s "$PWD/bin/hybrid-coder" "$HOME/.local/bin/hybrid-coder"
+export PATH="$HOME/.local/bin:$PATH"
+hybrid-coder implement --help
+```
+
+Configure `HYBRID_CODER_BASE_URL` and, if needed, `HYBRID_CODER_API_KEY` in your environment or the user-local settings described in the [README](../README.md#m2-live-evaluation). Set up Git authentication for the target repository's `origin`. The controller uses the operator's Git connection and the configured Qwen endpoint. Candidate checks run in Bubblewrap with no network and read-only target files. The sandbox hides `.hybrid` from candidate code.
+
+## Give ChatGPT the plan template
+
+Use [the `.hybrid/plan.json` template](../examples/python-milestone/.hybrid/plan.json) and its [design document](../examples/python-milestone/docs/durations.md) as the example. Ask ChatGPT to fill them in for one bounded Python milestone. Give every task an observable goal, the exact writable files, any source it needs to read, and IDs for the trusted checks that gate the task. Put tasks in dependency order. Write all acceptance criteria and the corresponding independent checks before the run.
+
+| Field | What to fill in |
+| --- | --- |
+| `version`, `milestone` | Version `1` and a unique milestone ID. |
+| `design_docs` | Tracked Markdown paths with the public behavior, interfaces, and design constraints for Qwen. |
+| `acceptance` | Entries with a stable `id` and an observable `requirement`. |
+| `tasks` | Ordered entries with `id`, `objective`, `context`, `write_paths`, and `checks`. A write path can name a new file. Context may refer to files created in earlier tasks. |
+| `checks` | IDs, the built-in `python-cli` profile, tracked JSON `fixture` paths under `.hybrid/checks/`, and the criterion IDs each check `covers`. Every declared check runs against the final commit. |
+| `review` | `targeted` for independent review, or `mechanical` when the developer authorizes automatic publication based on the pinned checks. |
+
+A [CLI fixture](../examples/python-milestone/.hybrid/checks/convert.json) names a Python `entrypoint` and cases with `id`, `args`, `stdin`, `stdout`, `stderr`, and `exit`. The controller launches the entrypoint directly and compares the exit code and streams. Keep independent case values in the fixtures. Qwen receives the design, relevant criteria, scoped source, and verified repair feedback. The plan grants no shell or Git operations.
+
+## Launch, publish, or resume
+
+In the target repository, commit the plan, its design docs, and the check fixtures to the selected remote branch. Run from the target checkout.
+
+```bash
+hybrid-coder implement --branch main --push
+```
+
+The command fetches `origin`, pins the remote commit, and works on private snapshots outside your checkout. It runs each task's checks and sends the first failure back to Qwen for up to three submissions per task within ten minutes. It builds a single commit directly on the pinned base, checks out its exact tree, and runs the full milestone checks on that tree. `--push` authorizes a normal fast-forward of the selected branch when the plan permits mechanical review. Omit `--push` to stop with a verified commit for inspection.
+
+The command prints the run directory and the candidate commit. Inspect `candidate.diff` and `record.sqlite3` there, or run `git --git-dir /path/to/run/../objects.git show COMMIT`. Targeted review, failed checks, and a moved remote branch leave the candidate available locally. To resume, repeat the command. Use `--milestone ID` to select a specific saved run or the new milestone on the current remote revision. Use a fresh milestone ID for a changed plan. Completed replies, checks, commits, and confirmed pushes are reused. A generation interrupted before its reply was saved is recorded as uncertain.
+
+The [live evidence](plan-to-push-evidence.md) records a Qwen repair, a verified test-remote push, a failed release check, and a repeat with the model endpoint unavailable.

@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "milestone": "duration-tools",
+  "design_docs": ["docs/durations.md"],
+  "acceptance": [
+    {"id": "A1", "requirement": "Convert M:SS to decimal seconds and report invalid input with exit 2 and an empty stdout."},
+    {"id": "A2", "requirement": "Sum several durations using the converter, and report any invalid duration without a partial total."},
+    {"id": "A3", "requirement": "The combined program handles zero and leading zeros."}
+  ],
+  "tasks": [
+    {
+      "id": "converter",
+      "objective": "Implement the conversion API and its single-duration CLI in duration.py.",
+      "context": [],
+      "write_paths": ["duration.py"],
+      "checks": ["convert"]
+    },
+    {
+      "id": "sum",
+      "objective": "Implement the multi-duration CLI in total_duration.py. Import parse_duration from the completed converter.",
+      "context": ["duration.py"],
+      "write_paths": ["total_duration.py"],
+      "checks": ["sum"]
+    }
+  ],
+  "checks": [
+    {"id": "convert", "profile": "python-cli", "fixture": ".hybrid/checks/convert.json", "covers": ["A1"]},
+    {"id": "sum", "profile": "python-cli", "fixture": ".hybrid/checks/sum.json", "covers": ["A2"]},
+    {"id": "release", "profile": "python-cli", "fixture": ".hybrid/checks/release.json", "covers": ["A3"]}
+  ],
+  "review": "mechanical"
+}

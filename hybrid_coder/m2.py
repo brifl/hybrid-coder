@@ -72,7 +72,7 @@ def reject(journal, attempt, cause, detail):
     journal.save()
 
 
-def apply_reply(journal, attempt, directory, root, task, profile):
+def apply_reply(journal, attempt, directory, root, approved, allow_create):
     response = directory / "reply.json"
     if not response.is_file():
         attempt.update(status="request_uncertain", ended_at=time.time())
@@ -93,9 +93,8 @@ def apply_reply(journal, attempt, directory, root, task, profile):
         return
     source = root / attempt["source"]
     entries = check_snapshot(source, attempt["source_sha256"])
-    approved = (task.path,)
     try:
-        reply = decode_response(proposal, approved, approved if profile == "csv" else ())
+        reply = decode_response(proposal, approved, approved if allow_create else ())
     except ScopeError:
         attempt.update(status="out_of_scope", ended_at=time.time())
         journal.block("out_of_scope", "Worker requested a path outside the task scope.")
@@ -131,10 +130,22 @@ def advance(journal, root, profile, tasks, worker, seed, limits, lease):
             journal.block("unexpected_baseline", "Pinned baseline differed from the expected counts or failure cases.")
             return
 
+    advance_tasks(journal, root, tasks, lambda: worker, seed, limits, lease,
+                  lambda task, source, feedback: worker_prompt(profile, task, source, condition, feedback),
+                  lambda target, digest, checks, results, deadline:
+                  run_groups(journal, profile, target, digest, checks, results, deadline),
+                  allow_create=profile == "csv", started_at=record["started_at"] if profile == "vibe" else None)
+
+
+def advance_tasks(journal, root, tasks, worker, seed, limits, lease, prompt_for, checks_for, *,
+                  allow_create, started_at=None, initial_feedback=None):
+    record = journal.data
+    if record["state"] == "BLOCKED":
+        return
     finished = record.setdefault("tasks_done", [])
     for task in tasks[len(finished):]:
         for_task = [attempt for attempt in record["attempts"] if attempt["task"] == task.id]
-        started = record["started_at"] if profile == "vibe" else for_task[0]["started_at"] if for_task else time.time()
+        started = started_at if started_at is not None else for_task[0]["started_at"] if for_task else time.time()
         deadline = started + limits["elapsed_seconds"]
         maximum = limits["candidate_submissions"]
         while True:
@@ -149,12 +160,14 @@ def advance(journal, root, profile, tasks, worker, seed, limits, lease):
                     return
                 source, digest = current_candidate(record, root)
                 check_snapshot(source, digest)
-                prompt = worker_prompt(profile, task, source, condition, last["feedback"] if last else None)
+                feedback = last["feedback"] if last else initial_feedback
+                prompt = prompt_for(task, source, feedback)
                 if len(prompt.encode()) > 56_000:
                     journal.block("input_limit", "Prompt exceeded the local input size limit.")
                     return
                 number = len(record["attempts"]) + 1
                 directory = root / f"attempt-{number:02d}"
+                active_worker = worker()
                 directory.mkdir(mode=0o700, exist_ok=True)
                 artifact(directory / "prompt.txt", prompt.encode())
                 last = {"number": number, "task": task.id, "status": "reserved", "started_at": time.time(),
@@ -164,17 +177,16 @@ def advance(journal, root, profile, tasks, worker, seed, limits, lease):
                 record.update(state="RUNNING", submissions=len(record["attempts"]))
                 journal.save()
                 print(f"Generating {root.name}/{task.id} submission {len(for_task)}", flush=True)
-                worker.generate(prompt, seed, directory / "reply.json", min(180, available), lease)
+                active_worker.generate(prompt, seed, directory / "reply.json", min(180, available), lease)
 
             directory = root / f"attempt-{last['number']:02d}"
             if last["status"] == "reserved":
-                apply_reply(journal, last, directory, root, task, profile)
+                apply_reply(journal, last, directory, root, task.write_paths, allow_create)
                 if record["state"] == "BLOCKED":
                     return
             if last["status"] == "rejected":
                 continue
-            if not run_groups(journal, profile, directory / "candidate", last["candidate_sha256"], task.checks,
-                              last["checks"], deadline):
+            if not checks_for(directory / "candidate", last["candidate_sha256"], task.checks, last["checks"], deadline):
                 last.update(status=record["outcome"], ended_at=time.time())
                 journal.save()
                 return

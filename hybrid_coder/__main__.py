@@ -1,4 +1,4 @@
-"""Run scripted controls and the M2 Qwen evaluation."""
+"""Run coding milestones and Hybrid Coder evaluations."""
 
 import argparse
 from contextlib import closing
@@ -11,6 +11,7 @@ import subprocess
 import sys
 
 from .controller import trial
+from .implement import implement, show_outcome
 from .m2_batch import evaluate, review
 from .project001 import CHECKS, PROJECT, SCRIPTS
 from .workspace import snapshot, tree_hash
@@ -106,12 +107,18 @@ def main():
     decisions = commands.add_parser("review", help="Record independent accept/reject decisions for blinded diffs.")
     decisions.add_argument("--run-root", required=True, type=Path)
     decisions.add_argument("--decisions", required=True, type=Path)
+    planned = commands.add_parser("implement", help="Implement a pinned plan from the target checkout's origin.")
+    planned.add_argument("--branch", required=True, help="Select one remote branch explicitly.")
+    planned.add_argument("--milestone", help="Select or resume the named plan milestone.")
+    planned.add_argument("--push", action="store_true", help="Authorize a normal fast-forward of the selected branch.")
     for command in (run, demonstration):
         command.add_argument("--source-repo", required=True, type=Path, help="Local Git repository with the pinned commit.")
         command.add_argument("--manifest", type=Path, default=PROJECT / "task.json")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, interrupt)
     try:
+        if args.command == "implement":
+            return show_outcome(*implement(Path.cwd(), args.branch, args.milestone, args.push))
         if args.command == "live-eval":
             return evaluate(args.source_repo, args.run_root, args.continue_config, args.no_seed)
         if args.command == "review":

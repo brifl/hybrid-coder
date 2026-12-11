@@ -1,0 +1,215 @@
+"""Validate a pinned plan and run its declarative Python CLI checks."""
+
+from dataclasses import dataclass
+import json
+from pathlib import Path, PurePosixPath
+import re
+import time
+
+from .m2 import check_snapshot
+from .project001 import PROJECT, unique_keys
+from .sandbox import run_isolated
+
+
+PLAN_FILE = ".hybrid/plan.json"
+VERIFIER = Path(__file__).with_name("plan_probe.py")
+LIMITS = {"candidate_submissions": 3, "elapsed_seconds": 600, "automatic_frontier_requests": 0}
+
+
+@dataclass(frozen=True)
+class Task:
+    id: str
+    objective: str
+    context: tuple[str, ...]
+    write_paths: tuple[str, ...]
+    checks: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Plan:
+    milestone: str
+    design: dict[str, str]
+    acceptance: dict[str, str]
+    tasks: tuple[Task, ...]
+    checks: dict[str, dict]
+    review: str
+
+    @property
+    def write_paths(self):
+        return sorted({path for task in self.tasks for path in task.write_paths})
+
+
+def identifier(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", value):
+        raise ValueError("Use a simple milestone, task, criterion or check identifier.")
+    return value
+
+
+def path_name(value):
+    if (not isinstance(value, str) or not value or "\\" in value or any(ord(c) < 32 for c in value)):
+        raise ValueError("Expected a canonical repository-relative file path.")
+    path = PurePosixPath(value)
+    if (not path.parts or path.is_absolute() or path.as_posix() != value
+            or any(part.casefold() in ("..", ".git", ".gitmodules", ".gitattributes") for part in path.parts)):
+        raise ValueError("Expected a canonical repository-relative file path.")
+    return value
+
+
+def fields(obj, required):
+    if not isinstance(obj, dict) or obj.keys() != set(required.split()):
+        raise ValueError(f"Expected fields {required}.")
+    return obj
+
+
+def distinct(values, convert, *, nonempty=True):
+    if not isinstance(values, list) or (nonempty and not values):
+        raise ValueError("Expected a list of distinct plan values.")
+    items = tuple(convert(item) for item in values)
+    if len(set(items)) != len(items):
+        raise ValueError("Duplicate plan value.")
+    return items
+
+
+def text(value):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("Expected nonempty plan text.")
+    value.encode("utf-8")
+    return value
+
+
+def indexed(entries, required):
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("Expected a nonempty list of plan entries.")
+    index = {}
+    for item in entries:
+        fields(item, required)
+        key = identifier(item["id"])
+        if key in index:
+            raise ValueError(f"Duplicate plan identifier {key}.")
+        index[key] = item
+    return index
+
+
+def fixture(base, relative):
+    path = path_name(relative)
+    if not path.startswith(".hybrid/checks/"):
+        raise ValueError("Trusted CLI fixtures must be under .hybrid/checks/.")
+    spec = fields(json.loads((base / path).read_bytes(), object_pairs_hook=unique_keys), "entrypoint cases")
+    entry = path_name(spec["entrypoint"])
+    if entry.split("/")[0].casefold() == ".hybrid" or not entry.endswith(".py"):
+        raise ValueError("Choose a Python file outside the plan directory for the CLI check.")
+    cases = indexed(spec["cases"], "id args stdin stdout stderr exit")
+    for case in cases.values():
+        if (type(case["exit"]) is not int or not 0 <= case["exit"] <= 125
+                or not isinstance(case["args"], list)
+                or any(not isinstance(arg, str) or "\0" in arg for arg in case["args"])
+                or any(not isinstance(case[key], str) for key in ("stdin", "stdout", "stderr"))):
+            raise ValueError("CLI cases need a string argument list, text streams, and an expected exit code.")
+        for string in (*case["args"], case["stdin"], case["stdout"], case["stderr"]):
+            string.encode("utf-8")
+    return {"entrypoint": entry, "cases": tuple(cases.values())}
+
+
+def load_plan(base):
+    raw = json.loads((base / PLAN_FILE).read_bytes(), object_pairs_hook=unique_keys)
+    fields(raw, "version milestone design_docs acceptance tasks checks review")
+    if type(raw["version"]) is not int or raw["version"] != 1 or raw["review"] not in ("mechanical", "targeted"):
+        raise ValueError("Use plan version 1 and a mechanical or targeted review policy.")
+    design = {path: text((base / path).read_text(encoding="utf-8"))
+              for path in distinct(raw["design_docs"], path_name)}
+    if any(PurePosixPath(path).parts[:2] == (".hybrid", "checks") or path == PLAN_FILE for path in design):
+        raise ValueError("Design docs must be separate from the plan and check fixtures.")
+    acceptance = {key: text(item["requirement"])
+                  for key, item in indexed(raw["acceptance"], "id requirement").items()}
+    checks = {}
+    covered = set()
+    for key, item in indexed(raw["checks"], "id profile fixture covers").items():
+        if item["profile"] != "python-cli":
+            raise ValueError("The built-in trusted check profile is python-cli.")
+        covers = distinct(item["covers"], identifier)
+        if not set(covers) <= acceptance.keys():
+            raise ValueError("Check coverage refers to an unknown criterion.")
+        checks[key] = {**fixture(base, item["fixture"]), "covers": covers}
+        covered.update(covers)
+    if covered != acceptance.keys():
+        raise ValueError("Every acceptance criterion needs milestone check coverage.")
+    tasks = []
+    for key, item in indexed(raw["tasks"], "id objective context write_paths checks").items():
+        context = distinct(item["context"], path_name, nonempty=False)
+        paths = distinct(item["write_paths"], path_name)
+        if any(path in design or path.split("/")[0].casefold() in (".hybrid", ".github") for path in paths):
+            raise ValueError("Worker write paths cannot include design, plan, check, or workflow files.")
+        if any(path.split("/")[0].casefold() == ".hybrid" for path in context):
+            raise ValueError("Worker context cannot include plan or check files.")
+        task_checks = distinct(item["checks"], identifier)
+        if not set(task_checks) <= checks.keys():
+            raise ValueError("Task refers to an unknown trusted check.")
+        tasks.append(Task(key, text(item["objective"]), context, paths, task_checks))
+    plan = Plan(identifier(raw["milestone"]), design, acceptance, tuple(tasks), checks, raw["review"])
+    paths = set(plan.write_paths)
+    for path in paths:
+        if (base / path).is_dir() or any(parent.as_posix() in paths or (base / parent).is_file()
+                                         for parent in PurePosixPath(path).parents):
+            raise ValueError("Worker write paths must name files with directory parents.")
+    available = {p for p in base.rglob("*") if p.is_file()}
+    for task in plan.tasks:
+        if any(base / path not in available and path not in task.write_paths for path in task.context):
+            raise ValueError(f"Missing declared source context for task {task.id}.")
+        available.update(base / path for path in task.write_paths)
+    return plan
+
+
+def prompt_for(plan, task, source, feedback):
+    criteria = dict.fromkeys(criterion for check in task.checks for criterion in plan.checks[check]["covers"])
+    parts = [f"Milestone {plan.milestone}. Task {task.id}.\n{task.objective}",
+             "Allowed files: " + ", ".join(task.write_paths),
+             "Acceptance\n" + "\n".join(f"{key} {plan.acceptance[key]}" for key in criteria)]
+    parts.extend(f"Design {path}\n{content}" for path, content in plan.design.items())
+    for path in dict.fromkeys((*task.context, *task.write_paths)):
+        file = source / path
+        parts.append(f"Source {path}\n" + (file.read_text(encoding="utf-8") if file.is_file() else "(absent)"))
+    if feedback:
+        parts.append(f"Repair the first issue.\nCase: {feedback['case']}\nExpected: {feedback['expected']}\n"
+                     f"Observed: {feedback['observed']}")
+    parts.extend(((PROJECT / "response.md").read_text(encoding="utf-8"),
+                  'For a new allowed file use {"op":"create","path":"<path>","content":"<file contents>"} '
+                  "as an edit entry."))
+    return "\n\n".join(parts)
+
+
+def run_checks(journal, plan, target, digest, groups, results, deadline):
+    for group in groups:
+        if group in results:
+            if results[group]["candidate_sha256"] != digest:
+                raise ValueError("Saved check targets another candidate.")
+            continue
+        check_snapshot(target, digest)
+        journal.data["state"] = "CHECKING"
+        journal.save()
+        print(f"Checking {group}", flush=True)
+        profile = plan.checks[group]
+        failures = []
+        for case in profile["cases"]:
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                journal.block("check_timeout", f"Time budget expired at {group}/{case['id']}.")
+                return False
+            exit_code, stdout, stderr = run_isolated(target, VERIFIER, [profile["entrypoint"], *case["args"]],
+                                                     min(10, remaining), input_data=case["stdin"].encode(), hide_plan=True)
+            if exit_code is None:
+                journal.block("check_timeout", f"Timed out at {group}/{case['id']}.")
+                return False
+            if stderr.startswith(("bwrap:", "prlimit:")) or stderr == "Isolated verifier exceeded its output limit.":
+                journal.block("check_verifier_error", f"The sandbox could not provide valid evidence for {group}/{case['id']}.")
+                return False
+            if (exit_code, stdout, stderr) != (case["exit"], case["stdout"].encode(), case["stderr"]):
+                failure = {"case": f"{group}/{case['id']} with args {case['args']!r} and stdin {case['stdin'][:200]!r}",
+                           "expected": f"exit {case['exit']}, stdout {case['stdout'][:220]!r}, stderr {case['stderr'][:220]!r}",
+                           "observed": f"exit {exit_code}, stdout {stdout[:220]!r}, stderr {stderr[:220]!r}"}
+                failures.append(failure)
+        check_snapshot(target, digest)
+        count = len(profile["cases"])
+        results[group] = {"status": "failed" if failures else "passed", "passed": count - len(failures),
+                          "ran": count, "failures": failures, "candidate_sha256": digest}
+        journal.save()
+    return True

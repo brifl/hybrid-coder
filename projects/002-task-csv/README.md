@@ -13,3 +13,5 @@ Run `python3 export_tasks.py TASKS.json` from the reviewed candidate directory. 
 The [independent verifier](verify.py) freezes populated input, an empty list, a title with both a comma and quotes, and invalid input. It runs separately from the Qwen-owned tests. The M2 report includes the actual input and output from the CLI check once a candidate passes.
 
 The [live evaluation report](../../docs/m2-live-evaluation.md#project-002--task-list-csv-exporter) includes the verified example, the local candidate command, and the API edge case found at review.
+
+[Revision 2](revision-2/verify.py) adds an independent check for that API failure. The [live repair evidence](../../docs/plan-to-push-evidence.md#csv-revision-2) records the preserved baseline and Qwen's repair.

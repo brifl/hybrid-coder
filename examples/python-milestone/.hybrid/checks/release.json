@@ -1,0 +1,6 @@
+{
+  "entrypoint": "total_duration.py",
+  "cases": [
+    {"id": "zero-and-leading-zeros", "args": ["0:00", "001:05"], "stdin": "", "stdout": "65\n", "stderr": "", "exit": 0}
+  ]
+}

@@ -15,6 +15,10 @@ class Task:
     checks: tuple[tuple[str, int], ...]
     instruction: str = ""
 
+    @property
+    def write_paths(self):
+        return (self.path,)
+
 
 VIBE = (Task("vibe-executor-report", RUNNER, tuple((check, count) for check, (count, _) in CHECKS.items())),)
 CSV_VERIFIER = ROOT / "projects/002-task-csv/verify.py"

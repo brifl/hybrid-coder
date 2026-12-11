@@ -21,6 +21,10 @@ class ScopeError(ValueError):
 
 
 def export_base(source_repo, destination, timeout):
+    export_tree(source_repo, BASE, destination, timeout, EXPORT_PATHS)
+
+
+def export_tree(source_repo, commit, destination, timeout, paths=()):
     git = ["git", "--no-replace-objects", "-C", str(source_repo)]
     env = {"PATH": os.defpath, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
            "GIT_ALLOW_PROTOCOL": "", "GIT_NO_LAZY_FETCH": "1", "LC_ALL": "C"}
@@ -30,18 +34,18 @@ def export_base(source_repo, destination, timeout):
         result = subprocess.run([*git, *args], input=data, env=env, capture_output=True,
                                 timeout=max(0, deadline - time.monotonic()))
         if result.returncode:
-            raise ValueError(f"Could not export pinned commit {BASE} from {source_repo}. "
+            raise ValueError(f"Could not export pinned commit {commit} from {source_repo}. "
                              + result.stderr[-1000:].decode(errors="replace").strip())
         return result.stdout
 
-    listing = read_git("ls-tree", "-r", "-z", "--full-tree", BASE, "--", *EXPORT_PATHS)
+    listing = read_git("ls-tree", "-r", "-z", "--full-tree", commit, "--", *paths)
     files = []
     for entry in listing.split(b"\0")[:-1]:
         metadata, name = entry.split(b"\t", 1)
         mode, kind, object_id = metadata.split()
         path = PurePosixPath(name.decode())
         if (kind != b"blob" or mode not in (b"100644", b"100755") or path.is_absolute()
-                or any(part in ("..", ".git") for part in path.parts)):
+                or any(part.casefold() in ("..", ".git") for part in path.parts)):
             raise ValueError(f"Unsupported pinned source entry: {path}")
         files.append((path, int(mode, 8) & 0o777, object_id))
 
@@ -169,11 +173,18 @@ def apply_edits(base, base_entries, candidate, edits):
         staging = Path(tmp) / "tree"
         shutil.copytree(base, staging)
         for path, data in replacements.items():
-            (staging / path).write_bytes(data)
+            target = staging / path
+            if path in created:
+                target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            if path in created:
+                target.chmod(0o644)
         entries = snapshot(staging)
+        parents = {parent.as_posix() for path in created for parent in PurePosixPath(path).parents
+                   if parent != PurePosixPath(".")}
         changed = {path for path in base_entries if base_entries[path] != entries.get(path)}
         if (not (changed or created) or not changed <= replacements.keys()
-                or base_entries.keys() | created != entries.keys()
+                or base_entries.keys() | created | parents != entries.keys()
                 or any(base_entries[path][0] != entries[path][0] for path in changed)):
             raise ValueError("Candidate diff must contain only approved file content changes.")
         publish(staging, candidate)

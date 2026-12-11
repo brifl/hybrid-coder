@@ -1,0 +1,7 @@
+{
+  "entrypoint": "duration.py",
+  "cases": [
+    {"id": "minutes-and-seconds", "args": ["02:05"], "stdin": "", "stdout": "125\n", "stderr": "", "exit": 0},
+    {"id": "seconds-out-of-range", "args": ["3:60"], "stdin": "", "stdout": "", "stderr": "invalid duration\n", "exit": 2}
+  ]
+}

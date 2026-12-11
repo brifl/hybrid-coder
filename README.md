@@ -2,7 +2,7 @@
 
 A coding workflow for developers who want their GPU to finish routine projects while they work on something else. Start a bounded project once from VS Code. Qwen makes the approved changes, runs checks through a controller, repairs failures and returns a diff or a specific blocker. A frontier model can supply a plan or review when its judgment is worth the subscription usage.
 
-**Status · M2 live evaluation.** Qwen passed all ten Project 001 trials on the first attempt and delivered a runnable CSV CLI. Review found a CSV API edge case that the checks missed. [Live evaluation report](docs/m2-live-evaluation.md)
+**Status · Plan-to-push CLI.** Install `hybrid-coder` to run a committed Python milestone through Qwen, independent checks, and an authorized fast-forward push. [Install and first run](docs/plan-to-push.md)
 
 ## What we want to learn
 
@@ -24,6 +24,7 @@ For a routine local job, the design targets one start, zero per-file confirmatio
 
 | Goal | Read |
 | --- | --- |
+| Turn a committed plan into a verified push | [Plan template and CLI](docs/plan-to-push.md) |
 | Run the offline checks or compare two prompts | [Project 001 · VIBE executor handoff](projects/001-vibe-handoff/README.md) |
 | Start a full Codex implementation session | [Agent instructions](AGENTS.md) and [implementation plan](docs/implementation-plan.md) |
 | Try unattended Continue edits or design the native extension | [Unattended projects in VS Code](docs/vscode-local-runs.md) |
