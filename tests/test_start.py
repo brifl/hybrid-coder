@@ -214,25 +214,30 @@ class StartTests(unittest.TestCase):
             self.assertIn("Use a new milestone ID", result.stderr)
             self.assertEqual(len(posts), 1)
 
-    def test_explicit_retry_reopens_only_exhausted_milestones(self):
-        replies = ["invalid"] * 3 + [create("hello.py", "print('hello')\n")]
+    def test_plain_launch_retries_one_round_and_preserves_explicit_controls(self):
+        replies = ["invalid"] * 6 + [create("hello.py", "print('hello')\n")]
         with endpoint(replies) as (worker, posts, port):
             self.configure(port)
             self.assertEqual(worker.identity["max_tokens"], 8192)
-            self.assertEqual(self.launch("--retry-blocked").returncode, 2)
             self.assertEqual(self.launch("--check", "--retry-blocked").returncode, 2)
             self.assertFalse(posts)
             blocked = self.launch()
             self.assertEqual(blocked.returncode, 1)
             self.assertIn("Formatting retry budget exhausted", blocked.stdout)
-            self.assertIn("--retry-blocked", blocked.stdout)
-            self.assertEqual(self.launch().returncode, 1)
+            self.assertIn("Repeat the original launch", blocked.stdout)
+            self.assertNotIn("--retry-blocked", blocked.stdout)
+            self.assertEqual(self.launch("--no-retry-blocked").returncode, 1)
             self.assertEqual(len(posts), 3)
-            retried = self.launch("--retry-blocked")
+            again = self.launch("--retry-blocked")
+            self.assertEqual(again.returncode, 1)
+            self.assertEqual(len(posts), 6)
+            retried = self.launch()
             self.assertEqual(retried.returncode, 0, retried.stdout + retried.stderr)
+            self.assertIn("Retrying cli with a fresh repair budget", retried.stdout)
             self.assertIn("PUBLISHED", retried.stdout)
             self.assertIn("Push attempts: 1", retried.stdout)
-            self.assertEqual([post["max_tokens"] for post in posts], [16384] * 4)
+            self.assertEqual(self.launch().returncode, 0)
+            self.assertEqual([post["max_tokens"] for post in posts], [16384] * 7)
 
     def test_clone_update_next_milestone_and_repeat_from_one_argument(self):
         with endpoint([create("hello.py", "print('hello')\n"), create("bye.py", "print('bye')\n")]) as (_, posts, port):

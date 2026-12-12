@@ -10,7 +10,7 @@ Run a Python milestone from a Linux or WSL terminal. A local model proposes edit
 | Frontier LLM | [Project setup and document review](docs/frontier-setup.md) for exactly what to write, validate and hand back |
 | Local coder LLM | [Task and response instructions](docs/local-coder.md) included in every plan task and repair |
 
-From the Hybrid Coder checkout, `./hybrid-coder-start.sh --check REPO_URL` validates the remote plan, sandbox and model connection without starting work. **`./hybrid-coder-start.sh REPO_URL`** launches the current milestone on `main` with push enabled. The default target root is `/mnt/c/src/`.
+From the Hybrid Coder checkout, **`./hybrid-coder-start.sh REPO_URL`** launches the current milestone on `main` with push enabled. Repeat the same command to resume or retry an exhausted task while keeping verified work. The default target root is `/mnt/c/src/`. Use `./hybrid-coder-start.sh --check REPO_URL` to validate the remote plan, sandbox and model connection without starting work.
 
 ## What we want to learn
 

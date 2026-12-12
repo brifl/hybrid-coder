@@ -10,9 +10,11 @@ from .project001 import sha
 from .workspace import unwrap_json
 
 
-# The last release (a3f2cb5) charged every reply against the three-edit
-# budget. Only migrate this exact controller and the same pinned inputs.
+# Only migrate known controllers with the same pinned inputs. a3f2cb5
+# charged every reply against the three-edit budget. fc3a00b already
+# understood fences and used the current repair limits.
 LEGACY_CONTROLLER = "355820fe7d6c03192c101512b1464535b213a62895d22d5cf9c36116c3f19752"
+OPT_IN_CONTROLLER = "293a1ecd728982dcf4fde8f9a3cac6c769f5a7b08135019ae7f3e04350dbf140"
 LEGACY_LIMITS = {"candidate_submissions": 3, "elapsed_seconds": 600, "automatic_frontier_requests": 0}
 
 
@@ -55,9 +57,11 @@ def validate_history(row, plan, root):
 def recover(database, binding, previous, root, plan):
     old = previous["binding"]
     upgraded = old != binding
-    if upgraded and (sha(json.dumps(old["controller"], sort_keys=True).encode()) != LEGACY_CONTROLLER
-                     or old != {**binding, "controller": old["controller"], "limits": LEGACY_LIMITS}):
-        raise ValueError("Pinned inputs or controller changed. Cannot retry this saved task.")
+    if upgraded:
+        digest = sha(json.dumps(old["controller"], sort_keys=True).encode())
+        allowed = {LEGACY_CONTROLLER: LEGACY_LIMITS, OPT_IN_CONTROLLER: binding["limits"]}
+        if digest not in allowed or old != {**binding, "controller": old["controller"], "limits": allowed[digest]}:
+            raise ValueError("Pinned inputs or controller changed. Cannot retry this saved task.")
 
     journal = Journal(database, old)
     row = journal.data
@@ -73,7 +77,7 @@ def recover(database, binding, previous, root, plan):
 
     # Only the old parser rejected an otherwise usable fenced answer. Use
     # the original receipt, including its hash, via the normal validation path.
-    if upgraded and last["status"] == "rejected" and last["feedback"]["case"] == "invalid edit response":
+    if old["limits"] == LEGACY_LIMITS and last["status"] == "rejected" and last["feedback"]["case"] == "invalid edit response":
         _, proposal = completion(json.loads(raw))
         if proposal and unwrap_json(proposal) != proposal:
             entry.update(first_attempt=last["number"], reused_reply=last["number"],

@@ -106,13 +106,8 @@ def summarize(root, row, *, terminal=None):
         "PUBLISHED": "The remote confirmed the verified commit.",
     }
     if retryable(row):
-        instruction = (f"To retry this task and keep verified tasks, run `{resume} --retry-blocked` "
-                       "from the target checkout.")
-        if row.get("push_requested"):
-            instruction = ("To retry this task and keep verified tasks, use "
-                           "`./hybrid-coder-start.sh --retry-blocked REPO_URL` with the original URL. "
-                           f"For direct CLI use `{resume} --retry-blocked`.")
-        recovery["BLOCKED"] = instruction
+        recovery["BLOCKED"] = ("Repeat the original launch without extra flags to retry this task. "
+                               "Verified tasks will be reused.")
     lines.extend(("", recovery.get(state, f"Resume with `{resume}` if the launch has stopped."), "", f"Run records: {root}"))
     if (root / "candidate.diff").exists():
         lines.append("Candidate diff: `candidate.diff`")

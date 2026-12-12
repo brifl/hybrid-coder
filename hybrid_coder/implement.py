@@ -194,7 +194,7 @@ def check_environment(target):
         raise WorkerError("Sandbox preflight failed. Check Bubblewrap, prlimit, and user namespace support in WSL.")
 
 
-def implement(directory, branch, milestone, authorize_push, worker_factory=None, *, retry_blocked=False):
+def implement(directory, branch, milestone, authorize_push, worker_factory=None, *, retry_blocked=True):
     state, key, ref, origin = branch_state(directory, branch)
     with lock(state / "run.lock") as lease, ExitStack() as resources:
         repo = state / "objects.git"
@@ -211,13 +211,10 @@ def implement(directory, branch, milestone, authorize_push, worker_factory=None,
         base = previous["binding"]["base"] if previous else head
         if previous and previous.get("state") == "PUBLISHED":
             return save_report(root, previous)
-        if retry_blocked and previous and previous.get("recoveries") and previous["state"] != "BLOCKED":
-            # Repeating an interrupted recovery resumes the already authorized
-            # round, including its original deadline.
-            retry_blocked = False
-        if retry_blocked:
-            if not previous or not retryable(previous):
-                raise ValueError("Retry requires a saved task blocked by exhausted submissions or formatting retries.")
+        # Decide once under the run lock. A launch can reopen a saved block,
+        # but cannot reset its own budget or an interrupted round's deadline.
+        recovering = retry_blocked and previous is not None and retryable(previous)
+        if recovering:
             if head != base:
                 raise ValueError("The remote moved. Saved work is preserved. Use a new milestone ID on the current base.")
             # Compare the saved export with the selected Git revision before reusing work.
@@ -231,7 +228,8 @@ def implement(directory, branch, milestone, authorize_push, worker_factory=None,
             raise ValueError("Requested milestone is absent from the selected remote revision.")
         database = resources.enter_context(closing(sqlite3.connect(root / "record.sqlite3")))
         binding = binding_for(base, plan, key, ref)
-        if retry_blocked:
+        if recovering:
+            print(f"Retrying {previous['attempts'][-1]['task']} with a fresh repair budget.", flush=True)
             journal = recover(database, binding, previous, root, plan)
         else:
             journal = open_journal(database, binding, previous, root)

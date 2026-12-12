@@ -46,11 +46,7 @@ Plan tasks allow 16,384 output tokens per call. Each ten-minute round allows thr
 
 The controller accepts a single JSON object, either bare or inside one complete Markdown fence labeled `json` or left unlabeled. The original 65,536-byte limit, schema, paths, unique anchors and all checks still apply. Any surrounding explanation or second block causes rejection. A formatting error leaves the current source and latest check failure available for repair.
 
-If the report offers recovery after exhaustion, use the [launcher retry](quickstart.md) or run this from the target checkout with direct CLI settings.
-
-```bash
-hybrid-coder implement --branch main --milestone ID --retry-blocked --push
-```
+Repeat the [one-URL launch](quickstart.md) or your original `hybrid-coder implement` command to retry an exhausted task. Both enable `--retry-blocked` by default. Each launch can reopen one saved budget block. If the new round exhausts its budget, the controller stops again. Use `--no-retry-blocked` to keep an exhausted task stopped or `status` to inspect progress without launching.
 
 The command verifies the remote pin, snapshots, saved replies and task receipts before starting a fresh round for the failed task. It keeps the earlier attempts. For a compatible run from `a3f2cb5`, it can reprocess the last rejected fenced reply without another model call. This counts as the first attempt of the new round. All milestone checks run on the final commit. Repeat the ordinary launch after an interruption. Scope violations, uncertain requests, failed final checks and a changed remote require separate review.
 

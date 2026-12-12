@@ -6,15 +6,9 @@
 ./hybrid-coder-start.sh https://github.com/YOUR_ACCOUNT/YOUR_PROJECT.git
 ```
 
-This authorizes a push to `main` after all checks pass if the plan uses `mechanical` review. A `targeted` plan stops for review. Repeat the same command after an interruption. No per-file prompts.
+**Use that same command to start, resume or retry.** It authorizes a push to `main` after all checks pass if the plan uses `mechanical` review. A `targeted` plan stops for review. No per-file prompts.
 
-**Did a task run out of submissions or formatting retries?** From the same Hybrid Coder checkout, use the original URL and add one flag.
-
-```bash
-./hybrid-coder-start.sh --retry-blocked https://github.com/YOUR_ACCOUNT/YOUR_PROJECT.git
-```
-
-This keeps verified tasks, retries the blocked task on the same revision and continues the milestone with push enabled. A saved answer rejected by the previous release for Markdown fencing gets checked first. The controller only requests another edit if needed. Each explicit retry grants a fresh ten-minute round for that task. An ordinary launch leaves an exhausted run stopped.
+If a task ran out of submissions or formatting retries, the next launch keeps verified tasks and grants the blocked task one fresh ten-minute round on the same revision. It continues the milestone if the task passes. An interruption resumes the existing round. Use `--no-retry-blocked` to leave an exhausted task stopped.
 
 ## First time only
 
@@ -56,7 +50,7 @@ cd /mnt/c/src/YOUR_PROJECT
 | `PUBLISHED` | The remote confirmed the tested commit. Fast-forward your local target with `git pull --ff-only` on the selected branch. |
 | `IN_REVIEW` | Inspect the saved diff and final checks. Publication is paused. |
 | `ENVIRONMENT_BLOCKED` | Read the red error first. For HTTP 401 or 403 check model access and gateway permissions. Run `--check` again, then repeat the original launch. |
-| `BLOCKED` | Read the red error and the attempt history. Use `--retry-blocked` only when the report offers it. |
+| `BLOCKED` | If the report says the task exhausted its budget, repeat the original command. Otherwise follow the recovery instructions. |
 | `PUSH_BLOCKED` or `REMOTE_MOVED` | Follow the recovery instructions in the report. Keep the saved run. |
 
 Errors are red in a terminal. Redirected output, saved reports and terminals with `NO_COLOR=1` use plain text.

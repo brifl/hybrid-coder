@@ -129,8 +129,7 @@ class ImplementTests(unittest.TestCase):
         self.assertTrue((work / "verified/tools/say.py").exists())
         self.assertNotIn("publication", result)
         self.assertEqual(git(self.remote, "rev-parse", "refs/heads/main"), base)
-        with self.assertRaisesRegex(ValueError, "Retry requires"):
-            implement(self.checkout, "main", None, True, self.unexpected_worker, retry_blocked=True)
+        self.assertEqual(implement(self.checkout, "main", None, True, self.unexpected_worker)[1], result)
 
     def test_format_retries_keep_failing_check_and_three_candidate_slots(self):
         self.plan()
@@ -169,8 +168,8 @@ class ImplementTests(unittest.TestCase):
             self.assertEqual(read_record(work), old)
             reply.write_bytes(raw)
             with patch("hybrid_coder.implement.run_checks", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
-                implement(self.checkout, "main", None, True, self.unexpected_worker, retry_blocked=True)
-        _, result = implement(self.checkout, "main", None, True, self.unexpected_worker, retry_blocked=True)
+                implement(self.checkout, "main", None, True, self.unexpected_worker)
+        _, result = implement(self.checkout, "main", None, True, self.unexpected_worker)
         self.assertEqual(result["state"], "PUBLISHED")
         self.assertEqual(result["tasks_done"], ["first", "say"])
         self.assertEqual(len(result["recoveries"]), 1)
@@ -181,16 +180,16 @@ class ImplementTests(unittest.TestCase):
         self.assertEqual(result["publication"]["attempts"], 1)
         self.assertEqual(result["final_checks"]["first"]["passed"], 1)
 
-    def test_explicit_retry_preserves_verified_tasks_and_uses_latest_candidate(self):
+    def test_default_retry_preserves_verified_tasks_and_uses_latest_candidate(self):
         self.plan(predecessor=True)
         worker = Worker(self.root, [create("first.py", "print('ok')\n"), create("tools/say.py", "print('one')\n"),
                                     replace("one", "two"), replace("two", "three"), replace("three", "ok")])
         work, old = implement(self.checkout, "main", None, True, lambda: worker)
         self.assertEqual((old["state"], old["outcome"]), ("BLOCKED", "failed"))
         self.assertIn("ERROR: say · task 0/1 · task/result output mismatch", (work / "report.md").read_text())
-        self.assertEqual(implement(self.checkout, "main", None, True, self.unexpected_worker)[1], old)
+        self.assertEqual(implement(self.checkout, "main", None, True, self.unexpected_worker, retry_blocked=False)[1], old)
         with patch("hybrid_coder.m2.time.time", return_value=old["started_at"] + 3600):
-            _, result = implement(self.checkout, "main", None, True, lambda: worker, retry_blocked=True)
+            _, result = implement(self.checkout, "main", None, True, lambda: worker)
         self.assertEqual(result["state"], "PUBLISHED")
         self.assertEqual(result["attempts"][:4], old["attempts"])
         self.assertEqual(len(worker.prompts), 5)
@@ -203,8 +202,7 @@ class ImplementTests(unittest.TestCase):
         worker = Worker(self.root, [fenced(create("other.py", "pass"))])
         _, result = implement(self.checkout, "main", None, True, lambda: worker)
         self.assertEqual(result["outcome"], "out_of_scope")
-        with self.assertRaisesRegex(ValueError, "Retry requires"):
-            implement(self.checkout, "main", None, True, self.unexpected_worker, retry_blocked=True)
+        self.assertEqual(implement(self.checkout, "main", None, True, self.unexpected_worker)[1], result)
 
     def test_retry_refuses_moved_remote(self):
         self.plan()
@@ -213,7 +211,7 @@ class ImplementTests(unittest.TestCase):
         git(self.checkout, "commit", "--allow-empty", "-m", "Advance")
         git(self.checkout, "push", "origin", "main")
         with self.assertRaisesRegex(ValueError, "remote moved"):
-            implement(self.checkout, "main", None, True, self.unexpected_worker, retry_blocked=True)
+            implement(self.checkout, "main", None, True, self.unexpected_worker)
         self.assertEqual(read_record(work), old)
 
     def test_targeted_review_preserves_verified_candidate_without_pushing(self):

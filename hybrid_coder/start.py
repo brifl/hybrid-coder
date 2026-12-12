@@ -189,7 +189,7 @@ def check_setup(branch, origin, destination):
     return 0
 
 
-def start(repo_url, *, check=False, retry_blocked=False):
+def start(repo_url, *, check=False, retry_blocked=True):
     overrides = ENV_KEYS.intersection(os.environ)
     load_env(ROOT / ".env")
     if overrides:
@@ -221,8 +221,8 @@ def start(repo_url, *, check=False, retry_blocked=False):
             print(f"Starting milestone {milestone} on {branch} with push enabled", flush=True)
             command = [sys.executable, "-B", str(ROOT / "bin/hybrid-coder"), "implement",
                        "--branch", branch, "--milestone", milestone, "--push"]
-            if retry_blocked:
-                command.append("--retry-blocked")
+            if not retry_blocked:
+                command.append("--no-retry-blocked")
             return subprocess.run(command, cwd=destination).returncode
     except GitError as error:
         raise ValueError(f"{error} Check Git access and that origin/{branch} exists. Credentials can be set in .env.") from error
