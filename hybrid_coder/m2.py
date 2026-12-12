@@ -16,7 +16,7 @@ from .m2_profiles import CSV, CSV_VERIFIER, VIBE, expected_baseline, verify, wor
 from .plan_feedback import check_score, failure_pattern
 from .project001 import PROJECT, ROOT, VERIFIER, load_manifest, sha
 from .quality import QualityError, clean_text
-from .workspace import (ScopeError, UnchangedEdit, apply_edits, candidate_diff, decode_response, export_base,
+from .workspace import (InvalidAnchor, ScopeError, UnchangedEdit, apply_edits, candidate_diff, decode_response, export_base,
                         snapshot, tree_hash, unwrap_json)
 
 
@@ -155,6 +155,10 @@ def apply_reply(journal, attempt, directory, root, approved, allow_create, *, mi
     except WorkerError:
         raise
     except ValueError as exc:
+        if milestone_mode and isinstance(exc, InvalidAnchor):
+            reject(journal, attempt, "invalid edit anchor", exc.detail)
+            print(f"{exc.detail} No edit applied. Using the formatting retry budget.", flush=True)
+            return
         if milestone_mode and isinstance(exc, UnchangedEdit):
             reject(journal, attempt, "unchanged edit",
                    "No source changed. Return only edits where after actually differs from before.")
@@ -192,7 +196,8 @@ def advance(journal, root, profile, tasks, worker, seed, limits, lease):
 
 def format_failure(attempt):
     return (attempt["status"] == "rejected"
-            and attempt["feedback"]["case"] in ("invalid completion", "invalid edit response", "unchanged edit"))
+            and attempt["feedback"]["case"] in ("invalid completion", "invalid edit response",
+                                                "invalid edit anchor", "unchanged edit"))
 
 
 def repair_feedback(attempts, diagnostics, remaining):

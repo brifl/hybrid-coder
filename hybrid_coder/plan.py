@@ -236,9 +236,11 @@ def prompt_for(plan, task, source, feedback):
     if feedback:
         # Hints must never crowd out the current source, failure or edit rules.
         room = min(1400, MAX_PROMPT_BYTES - len("\n\n".join(parts).encode()))
-        notes = list(repair_notes(feedback, sources))
+        if room <= 0:
+            return "\n\n".join(parts)
+        notes = list(repair_notes(feedback, sources, task.write_paths, "\n".join(plan.design.values())))
         paths = [p for p in task.write_paths if p.endswith(".py") and (source / p).is_file()]
-        if room > 0 and paths and (feedback.get("pattern") or "TypeError:" in feedback["observed"]):
+        if paths and (feedback.get("pattern") or "TypeError:" in feedback["observed"]):
             code, output, _ = run_isolated(source, VERIFIER, ["--inspect", *paths], 2, hide_plan=True)
             if code == 0:
                 notes.extend(output.decode(errors="replace").splitlines())

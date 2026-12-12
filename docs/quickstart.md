@@ -12,6 +12,8 @@ If you see **Time budget expired before generation** or **Submission budget exha
 
 If Qwen runs out of output tokens, Hybrid Coder keeps the last complete candidate and requests JSON with thinking off on subsequent calls. No configuration change is needed.
 
+An **invalid edit anchor** means Qwen's proposed text replacement could not identify one exact location. Hybrid Coder leaves the files intact and uses the existing formatting retry allowance. If the same case still fails after a new round, give the frontier reviewer the task, case ID and relevant design section. Keep the raw replies and database private.
+
 ## First time only
 
 Use WSL2 with Python 3.11 or newer. On Ubuntu, install missing tools with `sudo apt install python3 git bubblewrap util-linux pipx`. Existing installations also need Ruff 0.14.10. The controller checks the version before it asks Qwen for code.

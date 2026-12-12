@@ -24,6 +24,15 @@ class UnchangedEdit(ValueError):
     """All anchors were valid, but the proposal left the source unchanged."""
 
 
+class InvalidAnchor(ValueError):
+    """A before string did not identify a unique span in the source."""
+
+    def __init__(self, path, index, reason):
+        # The frozen evaluation uses the original diagnostic.
+        super().__init__(f"Edit anchor must match exactly once: {path}")
+        self.detail = f"{self} (anchor {index}, {reason})."
+
+
 def export_base(source_repo, destination, timeout):
     export_tree(source_repo, BASE, destination, timeout, EXPORT_PATHS)
 
@@ -154,12 +163,13 @@ def replace_spans(original, edits):
     crlf = [match.start() - index for index, match in enumerate(re.finditer(rb"\r\n", original))]
     normalized = original.replace(b"\r\n", b"\n")
     spans = []
-    for edit in edits:
+    for index, edit in enumerate(edits, 1):
         before = edit["before"].encode().replace(b"\r\n", b"\n")
         after = edit["after"].encode().replace(b"\r\n", b"\n")
         start = normalized.find(before)
         if not before or start < 0 or normalized.find(before, start + 1) >= 0:
-            raise ValueError(f"Edit anchor must match exactly once: {edit['path']}")
+            reason = "empty" if not before else "no match" if start < 0 else "multiple matches"
+            raise InvalidAnchor(edit["path"], index, reason)
         end = start + len(before)
         first_break = normalized.find(b"\n", start)
         if first_break == -1:

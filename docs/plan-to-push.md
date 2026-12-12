@@ -61,7 +61,9 @@ The controller appends events to `.hybrid/diagnostics.jsonl` once there is a rec
 
 ## Repair budgets and recovery
 
-Plan tasks allow 16,384 output tokens per call. Each ten-minute round allows three implementation attempts and up to two extra calls for formatting errors, at most five calls in total. Truncated completions, malformed responses and valid edits that leave all file contents unchanged share the formatting allowance. An invalid anchor counts as an implementation attempt. An out-of-scope edit stops the run immediately. The frozen evaluation budgets are unchanged.
+Plan tasks allow 16,384 output tokens per call. Each ten-minute round allows three implementation attempts and up to two extra calls for formatting errors, at most five calls in total. Truncated completions, malformed responses, invalid anchors and edits that leave all file contents unchanged share the formatting allowance.
+
+If a `before` string is empty, missing from the file or ambiguous, the controller rejects the entire proposal and identifies the file, anchor number within that file and match problem. Overlapping edits and other application failures still count as implementation attempts. An out-of-scope edit stops the run immediately. Earlier receipts retain their original classification. The frozen evaluation budgets are unchanged.
 
 For Qwen repairs and all remaining calls after an output cutoff, the controller requests a JSON object with `chat_template_kwargs.enable_thinking` set to `false`. This leaves the output budget available for edits on servers that honor the request. If such a request returns HTTP 400 or 422, the controller records the failed call and uses standard settings for the rest of that run within the same retry budget. Other models and the M2 evaluation keep their normal requests. A truncated answer is never applied, even if part of it looks like a complete edit.
 
@@ -85,5 +87,7 @@ For long Python errors, repair feedback retains the exception message and the fi
 When cases share a diagnostic or successive checked candidates hit the same first failure, the controller reports the counts and asks Qwen to trace the shared behavior. Rejected replies do not count as checked candidates. Repair prompts can include the score, remaining attempts and the innermost traceback location in the task's declared source. The controller looks up that line in the current snapshot.
 
 On a shared or repeated failure or a Python `TypeError`, a sandboxed parser looks for unused parameters in writable Python files. It can flag a missing WSGI callback, for example. This optional inspection imports no candidate code, makes no model call and has no effect on acceptance. Hints yield space to the source and first failure if the prompt approaches 56,000 bytes.
+
+After an assertion or repeated failure involving a SQLite trigger, repair guidance asks the worker to trace the columns named in `UPDATE OF`, the `WHEN` condition and the body together. For simple comparisons against `OLD` or `NEW`, it can flag an unlisted value and point to a similarly named field in the design and writable source. These are suggestions. The controller reads no additional files for this hint and the independent cases still decide acceptance.
 
 The [live evidence](plan-to-push-evidence.md) records a Qwen repair, a verified test-remote push, a failed release check, and a repeat with the model endpoint unavailable.
