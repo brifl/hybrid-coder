@@ -1,5 +1,7 @@
 # Frontier LLM · prepare a project for Hybrid Coder
 
+**Planned alternative.** [Brief mode](brief-mode.md) delegates decomposition, test authoring and fixture creation locally. This is a design for the next implementation round. Use the instructions below for current version 1 projects. Once the installed controller supports brief mode and the operator has selected it, use the [short planning prompt](brief-mode.md#frontier-prompt) for routine features.
+
 **Your job is to make the next task unambiguous for a fresh local coder.** Correct the target project's design, plan and independent checks within the human's scope. Leave application code for the local coder. Stop before launching the milestone. The normal launch authorizes a push.
 
 You can do the document review from this file and the target files alone. If you cannot run commands in the human's WSL environment, label the workstation and remote checks **unverified**. Never request the contents of `.env`, tokens, provider replies or private run databases.

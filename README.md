@@ -28,6 +28,8 @@ The launcher fetches the selected branch (`main` by default), finds `.hybrid/pla
 
 How much design guidance does a smaller model need to finish real changes with less frontier usage and less supervision? A detailed plan has a cost of its own. We count planning, review, corrections and abandoned attempts when comparing the hybrid workflow with full Codex.
 
+**Next experiment · [Local planning from a feature brief](docs/brief-mode.md)** (specification only). ChatGPT writes one short Markdown file. Qwen explores the project, proposes the plan, writes tests and implements the feature. The controller checks the result independently. See the [example brief](examples/brief-milestone/.hybrid/brief.md), [implementation checkpoints](docs/brief-mode-build.md) and [SetGo replay](projects/003-setgo-replay/README.md). Until brief mode ships, use the committed plan workflow above.
+
 Codex maintains the framework and its tests. Qwen implements features in target projects. The first worker runs on an RTX 4090 with a 64K context.
 
 ## Who acts next?
