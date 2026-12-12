@@ -84,6 +84,10 @@ def handoff(row):
         return "Controller", "Running independent checks on the candidate."
     if state == "BLOCKED":
         outcome = row.get("outcome")
+        if row.get("binding", {}).get("mode") == "brief" and outcome in (
+            "planning", "tests", "failed", "rejected", "budget", "trial_timeout", "check_deadline", "final_checks"
+        ):
+            return "Frontier", "Review the failed stage and its contract. Keep the receipts and use a fresh brief ID for revisions."
         if retryable(row):
             if outcome in ("check_deadline", "check_timeout"):
                 return (

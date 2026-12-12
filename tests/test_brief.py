@@ -527,3 +527,38 @@ class Workflow(Project):
         feature = load_inputs(root / "verified", config["identity"], "main")
         self.assertEqual(feature.gaps, ["A1"])
         self.assertEqual(feature.checks["prior-0-worker-parse"]["origin"], "regression")
+
+    def test_late_success_output_must_be_repaired_before_freeze(self):
+        plan = compile_plan(self.feature, self.index, PLAN)
+        case = "from duration import parse\nassert parse('0:00') == 0\nprint('PASS')"
+        with self.assertRaisesRegex(ValueError, "success marker"):
+            compile_cases(dict(TEST, cases=[dict(program=case)]), plan.tasks[0], self.index, plan)
+
+    def test_new_brief_wins_over_old_targeted_run(self):
+        self.setup_run(
+            [
+                PROPOSAL,
+                TEST,
+                GOOD,
+                REVIEW,
+                dict(kind="blocked", reason="Conflicting A1", question="Which?"),
+            ],
+            checks=[],
+        )
+        self.assertEqual(self.launch()[1]["state"], "IN_REVIEW")
+        (self.base / BRIEF).write_bytes(SMALL.replace(b"# hello", b"# second"))
+        git(
+            self.base,
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@localhost",
+            "commit",
+            "-am",
+            "new brief",
+        )
+        git(self.base, "push", "origin", "main")
+        root, row = self.launch()
+        self.assertEqual(root.name, "second")
+        self.assertEqual(row["outcome"], "worker_blocked")
+        self.assertEqual(len(self.worker.prompts), 5)

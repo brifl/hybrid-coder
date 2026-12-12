@@ -349,6 +349,8 @@ def run_checks(journal, plan, target, digest, groups, results, deadline, *, view
                 failure = {"case": f"{group}/{case['id']} with args {case['args']!r} and stdin {case['stdin'][:200]!r}",
                            "expected": f"exit {case['exit']}, stdout {case['stdout'][:220]!r}, stderr {case['stderr'][:220]!r}",
                            "observed": f"exit {exit_code}, stdout {stdout[:220]!r}, stderr {diagnostic_excerpt(stderr)!r}"}
+                if "program" in case and exit_code == 0:
+                    failure["harness_output"] = True
                 if location := source_location(stderr, allowed):
                     failure["location"] = location
                 failures.append(failure)

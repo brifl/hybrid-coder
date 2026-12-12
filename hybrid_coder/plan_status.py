@@ -70,6 +70,11 @@ def summarize(root, row, *, terminal=None):
     lines = [f"{state} · {milestone} · {branch}", f"Next up · {owner} · {action}"]
     if binding.get("mode") == "brief":
         lines.append(budget_summary(row))
+        lines.append(f"Review policy {row.get('review_policy', 'pending')}")
+        origins = list(row.get("check_origins", {}).values())
+        if origins:
+            lines.append("Check groups by origin - " + ", ".join(
+                f"{origin} {origins.count(origin)}" for origin in sorted(set(origins))))
         lines.append("Independent gaps " + (", ".join(row.get("gaps", [])) or "none"))
         calls = list(row.get("calls", {}).values())
         for stage in dict.fromkeys(c["stage"] for c in calls):

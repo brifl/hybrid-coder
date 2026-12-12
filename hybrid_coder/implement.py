@@ -13,7 +13,7 @@ from .controller import Journal, artifact
 from .live_worker import LiveWorker, WorkerError, settings
 from .m2 import advance_tasks, check_snapshot, current_candidate, safe_run_dir
 from .m2_batch import lock
-from .plan import (CODER_GUIDE, LIMITS, VERIFIER, identifier, load_plan, prompt_for,
+from .plan import (CODER_GUIDE, LIMITS, PLAN_FILE, VERIFIER, identifier, load_plan, prompt_for,
                    run_checks, validate_receipt)
 from .plan_git import GitError, commit_candidate, fetch_head, git, publish_commit, target_origin
 from .plan_recovery import LEGACY_LIMITS, expired_on_resume, recover, refresh_diagnostic, retryable
@@ -40,10 +40,14 @@ def read_record(root):
 def milestone_for(repo, state, head, selected):
     if selected is not None:
         return identifier(selected)
+    if git(repo, "ls-tree", head, "--", BRIEF):
+        return select_id(repo, head)
     active = state / "active-milestone"
     if active.is_file():
         last = identifier(active.read_text(encoding="utf-8").strip())
         previous = read_record(state / last)
+        if previous and previous["binding"].get("mode") == "brief" and git(repo, "ls-tree", head, "--", PLAN_FILE):
+            return select_id(repo, head)
         if previous and (previous.get("state") != "PUBLISHED" or previous.get("commit") == head):
             return last
     return select_id(repo, head)

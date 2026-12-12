@@ -164,6 +164,9 @@ def execute(run, repo):
     index = Index(root / "base", feature.policy)
     plan = plan_feature(run, feature, index)
     row.setdefault("tasks", [t.id for t in plan.tasks])
+    row.setdefault("check_origins", {}).update(
+        {g: spec["origin"] for g, spec in plan.checks.items()}
+    )
     plan = design_tests(run, feature, index, plan)
     if "review-1.json" in run.pins:
         findings = review(run, plan, 1)
@@ -285,6 +288,7 @@ def launch(
         brief_bytes=len(feature.body.encode()),
         brief_words=len(feature.body.split()),
         review_policy=feature.review,
+        check_origins={g: spec["origin"] for g, spec in feature.checks.items()},
     )
     row.setdefault("stage", "plan")
     row.pop("interrupted", None)
