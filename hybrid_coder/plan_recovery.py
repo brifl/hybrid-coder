@@ -6,8 +6,8 @@ import time
 
 from .controller import Journal
 from .live_worker import completion
-from .m2 import check_snapshot
-from .plan import run_checks
+from .m2 import check_snapshot, task_window
+from .plan import run_checks, validate_receipt
 from .project001 import sha
 from .workspace import unwrap_json
 
@@ -19,70 +19,164 @@ LEGACY_CONTROLLER = "355820fe7d6c03192c101512b1464535b213a62895d22d5cf9c36116c3f
 OPT_IN_CONTROLLER = "293a1ecd728982dcf4fde8f9a3cac6c769f5a7b08135019ae7f3e04350dbf140"
 AUTO_RETRY_CONTROLLER = "b532510bf7c1a6c6b3a2271afba6c2aa6b3766b876374ee5c3d8cd265fb69b32"
 DIRECT_JSON_CONTROLLER = "d92433da153674e13aa00404f6800c92e08611db9dd3f5c0aa1c1cc1c9f1876b"
+INTERFACE_CONTROLLER = "3613bc7afaf5d84b936aacba5c607d3479c4736ce4752887bbe528c13ef2ecdc"
+DEADLINE_CONTROLLER = "a47accb0a9f4362d35b2efa8c90a6696323dea181570ff53e9461bfd56fe1204"
+HANDOFF_CONTROLLER = "5f6095d78b021d4638b0097ff3a0fd821c5a326e3b51e0429d4235f8bd185a46"
+PRE_NOTES_GUIDE = "cf7d799a61f9d8d685c7b6e86c7a5af4186cf154834c9940080195ade3625f0d"
 LEGACY_LIMITS = {"candidate_submissions": 3, "elapsed_seconds": 600, "automatic_frontier_requests": 0}
 
 
 def retryable(row):
-    return (row["state"] == "BLOCKED" and row.get("outcome") in ("failed", "rejected")
-            and not row.get("commit") and not row.get("verified") and bool(row["attempts"]))
+    if row["state"] != "BLOCKED" or row.get("verified") or row.get("publication"):
+        return False
+    outcome = row.get("outcome")
+    # Older controllers used check_timeout for both the task deadline and
+    # an individual case hitting its wall limit. Never retry the latter.
+    if outcome == "check_deadline" or (outcome == "check_timeout"
+            and row.get("reason", "").startswith("Time budget expired at ")):
+        return bool(row.get("current_check"))
+    if row.get("commit"):
+        return False
+    if outcome == "trial_timeout":
+        return not row["attempts"] or row["attempts"][-1]["status"] in ("passed", "failed", "rejected")
+    return outcome in ("failed", "rejected") and bool(row["attempts"])
 
 
-def validate_history(row, plan, root):
+def expired_on_resume(row):
+    """Recognize a clock that already expired between launches, once under the lock."""
+    if (row["state"] not in ("RUNNING", "CHECKING", "ENVIRONMENT_BLOCKED", "IN_REVIEW")
+            or row.get("verified") or row.get("publication")):
+        return False
+    index = len(row.get("tasks_done", []))
+    tasks = row.get("tasks", [])
+    if index < len(tasks):
+        _, started = task_window(row, tasks[index])
+    else:
+        started = row.get("final_started_at")
+    return started is not None and started + row["binding"]["limits"]["elapsed_seconds"] <= time.time()
+
+
+def validate_history(row, plan, root, *, resuming, previous_handoff=False):
     source, digest = root / "base", row["base_sha256"]
     check_snapshot(source, digest)
     done = []
+    raw = None
     for number, attempt in enumerate(row["attempts"], 1):
         directory = root / f"attempt-{number:02d}"
         if (len(done) >= len(plan.tasks) or attempt["number"] != number
                 or attempt["task"] != plan.tasks[len(done)].id
                 or attempt["source"] != str(source.relative_to(root)) or attempt["source_sha256"] != digest):
             raise ValueError("Saved attempt does not match the pinned task or candidate.")
+        pending = resuming and number == len(row["attempts"])
+        status = attempt["status"]
+        if pending and status == "reserved":
+            # apply_reply reconciles a durable reply or blocks an uncertain
+            # request. Neither case authorizes another call here.
+            if "candidate_sha256" in attempt:
+                raise ValueError("Unexpected candidate on a reserved call.")
+            continue
         raw = (directory / "reply.json").read_bytes()
         if sha(raw) != attempt["reply_sha256"]:
             raise ValueError("Saved worker reply changed.")
-        if attempt["status"] == "rejected":
+        if status == "rejected" and "candidate_sha256" not in attempt:
             continue
+        partial = pending and status in ("checking", "check_timeout")
+        if status not in ("passed", "failed") and not partial:
+            raise ValueError("Inconsistent saved task result.")
         source, digest = directory / "candidate", attempt["candidate_sha256"]
         check_snapshot(source, digest)
         checks = attempt["checks"]
-        if (set(checks) != set(plan.tasks[len(done)].checks)
-                or any(result["candidate_sha256"] != digest for result in checks.values())):
+        groups = plan.tasks[len(done)].checks
+        if tuple(checks) != (groups[:len(checks)] if partial else groups):
             raise ValueError("Saved check receipts do not match the task and candidate.")
-        if attempt["status"] == "passed" and all(r["status"] == "passed" for r in checks.values()):
-            done.append(attempt["task"])
-        elif attempt["status"] != "failed":
+        for group, receipt in checks.items():
+            validate_receipt(group, plan.checks[group], digest, receipt, partial=partial)
+        if partial:
+            continue
+        passed = all(r["status"] == "passed" for r in checks.values())
+        if passed != (status == "passed"):
             raise ValueError("Inconsistent saved task result.")
-    if (done != row["tasks_done"] or len(done) >= len(plan.tasks) or len(row["attempts"]) != row["submissions"]
-            or row["attempts"][-1]["status"] != row["outcome"]):
+        if passed:
+            done.append(attempt["task"])
+    final = bool(row.get("commit"))
+    if final and previous_handoff and "release_source_sha256" not in row:
+        # f33c5d1 recorded both snapshots but did not name their relationship.
+        # Only that controller can supply a legacy, documented release.
+        if row.get("notes") != plan.notes_path or not (root / "release" / plan.notes_path).is_file():
+            raise ValueError("Missing implementation notes in the saved release.")
+        row["release_source_sha256"] = digest
+    if (done != row.get("tasks_done", []) or (final and len(done) != len(plan.tasks))
+            or len(row["attempts"]) != row["submissions"]
+            or (final and (not resuming or row.get("release_source_sha256") != digest))
+            or (not resuming and row["outcome"] in ("failed", "rejected")
+                and row["attempts"][-1]["status"] != row["outcome"])):
         raise ValueError("Inconsistent saved milestone progress.")
+    if final:
+        # The release includes controller formatting and notes. Its checks
+        # belong to the committed export, never the raw worker snapshot.
+        check_snapshot(root / "release", row["final_sha256"])
+        check_snapshot(root / "verified", row["final_sha256"])
     return raw
 
 
-def recover(database, binding, previous, root, plan):
+def recover(database, binding, previous, root, plan, *, upgrade_only=False):
     old = previous["binding"]
     upgraded = old != binding
+    digest = sha(json.dumps(old["controller"], sort_keys=True).encode())
     if upgraded:
-        digest = sha(json.dumps(old["controller"], sort_keys=True).encode())
         allowed = {LEGACY_CONTROLLER: LEGACY_LIMITS, OPT_IN_CONTROLLER: binding["limits"],
-                   AUTO_RETRY_CONTROLLER: binding["limits"], DIRECT_JSON_CONTROLLER: binding["limits"]}
-        if digest not in allowed or old != {**binding, "controller": old["controller"], "limits": allowed[digest]}:
+                   AUTO_RETRY_CONTROLLER: binding["limits"], DIRECT_JSON_CONTROLLER: binding["limits"],
+                   INTERFACE_CONTROLLER: binding["limits"], DEADLINE_CONTROLLER: binding["limits"],
+                   HANDOFF_CONTROLLER: binding["limits"]}
+        expected = {**binding, "controller": old["controller"], "limits": allowed.get(digest)}
+        if old["response_sha256"] == PRE_NOTES_GUIDE:
+            expected["response_sha256"] = PRE_NOTES_GUIDE
+        if digest not in allowed or old != expected:
             raise ValueError("Pinned inputs or controller changed. Cannot retry this saved task.")
 
     journal = Journal(database, old)
     row = journal.data
-    raw = validate_history(row, plan, root)
-    last = row["attempts"][-1]
-    entry = {"task": last["task"], "started_at": time.time(), "first_attempt": last["number"] + 1,
-             "reason": row["reason"], "outcome": row["outcome"]}
+    resuming = row["state"] != "BLOCKED" or row["outcome"] in ("check_deadline", "check_timeout")
+    if upgraded and row.get("commit") and digest != HANDOFF_CONTROLLER:
+        raise ValueError("This saved commit predates release checks. Review it with the original controller.")
+    raw = validate_history(row, plan, root, resuming=resuming, previous_handoff=digest == HANDOFF_CONTROLLER)
+    last = row["attempts"][-1] if row["attempts"] else None
+    entry = {"started_at": time.time(), "reason": row.get("reason", "Expired between launches."),
+             "outcome": row.get("outcome", "expired_resume"), "clock_only": resuming}
     if upgraded:
-        entry.update(previous_binding=old, previous_worker=row["worker"])
+        entry.update(previous_binding=old, previous_worker=row.get("worker"))
+        if last and last["status"] == "reserved" and old["response_sha256"] == PRE_NOTES_GUIDE:
+            last["pre_notes_reply"] = True
         row["binding"] = binding
-        if row["worker"].get("max_tokens") == 8192:
+        if row.get("worker", {}).get("max_tokens") == 8192:
             row["worker"] = {**row["worker"], "max_tokens": binding["limits"]["max_tokens"]}
+        if upgrade_only:
+            # An update during an active round does not buy another call or
+            # restart its clock. Keep the existing receipts and task window.
+            row.setdefault("upgrades", []).append(old)
+            print("Resuming with the updated controller. Keeping the current budget.", flush=True)
+            return journal
+
+    if row.get("commit"):
+        entry.update(task=None, previous_start=row["final_started_at"])
+        row["final_started_at"] = entry["started_at"]
+        print("Renewing the final check deadline. Keeping the candidate commit.", flush=True)
+    else:
+        task = plan.tasks[len(row["tasks_done"])].id
+        first, _ = task_window(row, task)
+        entry.update(task=task, first_attempt=first if resuming else len(row["attempts"]) + 1)
+        if resuming:
+            print(f"Renewing the deadline for {task}. Keeping completed calls and checks.", flush=True)
+            if last and last["status"] == "check_timeout":
+                entry.update(previous_end=last.pop("ended_at", None))
+                last["status"] = "checking"
+        else:
+            print(f"Retrying {task} with a fresh repair budget.", flush=True)
 
     # Only the old parser rejected an otherwise usable fenced answer. Use
     # the original receipt, including its hash, via the normal validation path.
-    if old["limits"] == LEGACY_LIMITS and last["status"] == "rejected" and last["feedback"]["case"] == "invalid edit response":
+    if (old["limits"] == LEGACY_LIMITS and last and last["status"] == "rejected"
+            and last["feedback"]["case"] == "invalid edit response"):
         _, proposal = completion(json.loads(raw))
         if proposal and unwrap_json(proposal) != proposal:
             entry.update(first_attempt=last["number"], reused_reply=last["number"],
@@ -91,8 +185,8 @@ def recover(database, binding, previous, root, plan):
             print(f"Rechecking saved reply {last['number']} without a new model call.", flush=True)
     row.setdefault("recoveries", []).append(entry)
     row["state"] = "RUNNING"
-    row.pop("reason")
-    row.pop("outcome")
+    row.pop("reason", None)
+    row.pop("outcome", None)
     return journal
 
 

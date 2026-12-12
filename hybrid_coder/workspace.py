@@ -20,6 +20,10 @@ class ScopeError(ValueError):
     pass
 
 
+class UnchangedEdit(ValueError):
+    """All anchors were valid, but the proposal left the source unchanged."""
+
+
 def export_base(source_repo, destination, timeout):
     export_tree(source_repo, BASE, destination, timeout, EXPORT_PATHS)
 
@@ -103,7 +107,7 @@ def unwrap_json(raw):
     return raw
 
 
-def decode_response(raw, allowed, create_paths=()):
+def decode_response(raw, allowed, create_paths=(), *, milestone=False):
     if len(raw) > 65536:
         raise ValueError("Worker response exceeds 65536 bytes.")
     try:
@@ -118,7 +122,10 @@ def decode_response(raw, allowed, create_paths=()):
                 raise ValueError(f"Invalid blocker {key}.")
             reply[key].encode()
         return reply
-    if (reply.get("kind") != "edit" or reply.keys() != {"kind", "edits"}
+    fields = {"kind", "edits"}
+    if milestone:
+        fields.update(reply.keys() & {"documentation", "confusion"})
+    if (reply.get("kind") != "edit" or reply.keys() != fields
             or not isinstance(reply["edits"], list) or not reply["edits"]):
         raise ValueError("Expected a nonempty edit list or a blocker.")
     for edit in reply["edits"]:
@@ -132,6 +139,14 @@ def decode_response(raw, allowed, create_paths=()):
             raise ValueError("Invalid edit fields.")
         if edit["path"] not in scope:
             raise ScopeError(f"Edit outside the write allowlist: {edit['path']!r}")
+    if milestone:
+        for field in ("documentation", "confusion"):
+            if field == "confusion" and field not in reply:
+                continue
+            value = reply.get(field)
+            if not isinstance(value, str) or not value.strip() or len(value) > 1200:
+                raise ValueError(f"Include a nonempty top-level {field} string of at most 1200 characters.")
+            value.encode()
     return reply
 
 
@@ -150,8 +165,8 @@ def replace_spans(original, edits):
         if first_break == -1:
             first_break = normalized.rfind(b"\n", 0, start)
         ending = b"\r\n" if first_break in crlf else b"\n"
-        spans.append((start + bisect_left(crlf, start), end + bisect_left(crlf, end),
-                      after.replace(b"\n", ending)))
+        left, right = start + bisect_left(crlf, start), end + bisect_left(crlf, end)
+        spans.append((left, right, original[left:right] if before == after else after.replace(b"\n", ending)))
     parts = []
     cursor = 0
     for start, end, replacement in sorted(spans):
@@ -162,7 +177,7 @@ def replace_spans(original, edits):
     return b"".join([*parts, original[cursor:]])
 
 
-def apply_edits(base, base_entries, candidate, edits):
+def apply_edits(base, base_entries, candidate, edits, *, validate=None):
     by_path = {}
     for edit in edits:
         by_path.setdefault(edit["path"], []).append(edit)
@@ -177,7 +192,15 @@ def apply_edits(base, base_entries, candidate, edits):
         else:
             if path not in base_entries:
                 raise ValueError(f"Edit requires an existing file: {path}")
-            replacements[path] = replace_spans((base / path).read_bytes(), changes)
+            original = (base / path).read_bytes()
+            revised = replace_spans(original, changes)
+            if revised != original:
+                replacements[path] = revised
+    if not replacements:
+        raise UnchangedEdit("Candidate diff must contain only approved file content changes.")
+    if validate:
+        for path, data in replacements.items():
+            validate(path, data)
     with tempfile.TemporaryDirectory(prefix="candidate-", dir=candidate.parent) as tmp:
         staging = Path(tmp) / "tree"
         shutil.copytree(base, staging)

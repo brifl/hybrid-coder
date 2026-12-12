@@ -2,6 +2,11 @@
   "entrypoint": "duration.py",
   "cases": [
     {"id": "minutes-and-seconds", "args": ["02:05"], "stdin": "", "stdout": "125\n", "stderr": "", "exit": 0},
-    {"id": "seconds-out-of-range", "args": ["3:60"], "stdin": "", "stdout": "", "stderr": "invalid duration\n", "exit": 2}
+    {"id": "seconds-out-of-range", "args": ["3:60"], "stdin": "", "stdout": "", "stderr": "invalid duration\n", "exit": 2},
+    {"id": "missing-argument", "args": [], "stdin": "", "stdout": "", "stderr": "invalid duration\n", "exit": 2},
+    {"id": "extra-argument", "args": ["1:00", "1:01"], "stdin": "", "stdout": "", "stderr": "invalid duration\n", "exit": 2},
+    {"id": "non-ascii-minutes", "args": ["２:00"], "stdin": "", "stdout": "", "stderr": "invalid duration\n", "exit": 2},
+    {"id": "short-seconds", "args": ["1:9"], "stdin": "", "stdout": "", "stderr": "invalid duration\n", "exit": 2},
+    {"id": "trailing-newline", "args": ["1:09\n"], "stdin": "", "stdout": "", "stderr": "invalid duration\n", "exit": 2}
   ]
 }

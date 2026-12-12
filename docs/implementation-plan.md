@@ -2,7 +2,7 @@
 
 [Overview](../README.md) · [Work contract](work-contract.md) · [Project 001](../projects/001-vibe-handoff/README.md)
 
-**Builder for every milestone** — full Codex with GPT-6.2 Astra at Extra High. The local model is the subject of the experiment. Keep it outside the code and policy that govern the experiment.
+**Builder for every milestone** — Codex. The local model is the subject of the experiment. Keep it outside the code and policy that govern the experiment.
 
 ## M0 · Freeze an evaluation target
 
@@ -21,7 +21,7 @@ Implement this first. Use Python 3.11+ for the controller on Linux or WSL2. Keep
 
 ### First implementation prompt
 
-> Implement M1 in this repository using full Codex with GPT-6.2 Astra at Extra High. Read AGENTS.md, the work contract and the Project 001 brief first. Deliver the smallest offline path from manifest to verified candidate and reproducible report. Use scripted responses, keep the original target untouched, test failure and recovery paths, and update the README with the exact command you ran. Stop at the M1 exit test. Report any part that remains unverified.
+> Implement M1 in this repository using Codex. Read AGENTS.md, the work contract and the Project 001 brief first. Deliver the smallest offline path from manifest to verified candidate and reproducible report. Use scripted responses, keep the original target untouched, test failure and recovery paths, and update the README with the exact command you ran. Stop at the M1 exit test. Report any part that remains unverified.
 
 ## M2 · Measure one real local worker
 

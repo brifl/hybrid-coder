@@ -1,6 +1,6 @@
 """Personal one-argument launcher with local defaults and checkout updates."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import os
 from pathlib import Path
 import re
@@ -14,9 +14,11 @@ from urllib.parse import urlsplit
 from .implement import branch_state, check_environment, read_record
 from .live_worker import LiveWorker, settings
 from .m2_batch import lock, probe
-from .plan import PLAN_FILE, identifier, load_plan, parse_json
+from .plan import LOG, PLAN_FILE, STATE, identifier, load_plan, parse_json
 from .plan_git import GitError, fetch_head, git, remote_location, target_origin
 from .project001 import ROOT
+from .progress import Progress
+from .quality import check_tool
 from .workspace import export_tree
 
 
@@ -75,6 +77,9 @@ def target_path(origin, root):
 
 
 def update_checkout(checkout, branch, *, controller=False):
+    if controller and git(checkout, "branch", "--show-current").strip() != branch.encode():
+        print("Keeping your selected Hybrid Coder revision. Skipping the controller update.", flush=True)
+        return
     if git(checkout, "status", "--porcelain").strip():
         if controller:
             print("Using your local Hybrid Coder edits. Skipping the controller update.", flush=True)
@@ -84,16 +89,20 @@ def update_checkout(checkout, branch, *, controller=False):
         f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
     remote = git(checkout, "rev-parse", f"refs/remotes/origin/{branch}").strip()
     local = git(checkout, "rev-parse", "HEAD").strip()
+    if not controller:
+        # Git may otherwise replace ignored progress files during an update.
+        if git(checkout, "ls-tree", remote.decode(), "--", STATE, LOG):
+            raise ValueError(f"Keep {STATE} and {LOG} untracked. Local progress was preserved.")
     if controller and local != remote:
         ancestor = git(checkout, "merge-base", "HEAD", f"refs/remotes/origin/{branch}").strip()
         if ancestor == remote:
             print("Using your local Hybrid Coder commits. Skipping the controller update.", flush=True)
             return
-    git(checkout, "switch", branch)
+    git(checkout, "switch", "--no-overwrite-ignore", "--", branch)
     ahead = git(checkout, "rev-list", "--count", f"refs/remotes/origin/{branch}..HEAD").strip()
     if ahead != b"0":
         raise ValueError(f"{checkout} has commits outside origin/{branch}. Reconcile that branch before restarting.")
-    git(checkout, "merge", "--ff-only", f"refs/remotes/origin/{branch}")
+    git(checkout, "merge", "--no-overwrite-ignore", "--ff-only", f"refs/remotes/origin/{branch}")
 
 
 def checkout_origin(origin, destination, branch):
@@ -169,7 +178,7 @@ def check_setup(branch, origin, destination):
             with git_credentials():
                 head = fetch_head(repo, existing or origin, f"refs/heads/{branch}")
             export_tree(repo, head, target, 60)
-            plan = load_plan(target)
+            plan = load_plan(target, pinned=True)
             if existing:
                 state, _, _, _ = branch_state(destination, branch)
                 saved = read_record(state / plan.milestone)
@@ -177,8 +186,12 @@ def check_setup(branch, origin, destination):
                     raise ValueError(f"Milestone {plan.milestone} is pinned to {saved['binding']['base'][:12]}. "
                                      f"Use a new milestone ID for {head[:12]} on {branch}.")
             print(f"Plan OK · {plan.milestone} · {head} · {len(plan.tasks)} tasks · review {plan.review}", flush=True)
+            if (target / plan.notes_path).exists():
+                print("Implementation notes already exist. Review that commit and use a new ID for new work.", flush=True)
         else:
             (target / ".hybrid").mkdir(parents=True)
+        check_tool()
+        print("Ruff OK", flush=True)
         check_environment(target)
         print("Sandbox OK. Checking /models and a short /chat/completions request.", flush=True)
         worker = LiveWorker(settings(), no_seed=True)
@@ -187,6 +200,25 @@ def check_setup(branch, origin, destination):
             probe(worker, root, lease)
     print("Setup check passed. No project source sent, no tasks started, no push attempted.")
     return 0
+
+
+def launch_plan(origin, destination, branch):
+    # Never write diagnostics into an unrelated checkout or replace an active run's state.
+    checkout_origin(origin, destination, branch)
+    try:
+        ensure_checkout(origin, destination, branch)
+        plan = destination / PLAN_FILE
+        if not plan.is_file():
+            raise ValueError(f"Commit {PLAN_FILE} to {branch} in the target repository first. See docs/plan-to-push.md.")
+        raw = parse_json(git(destination, "show", f"refs/remotes/origin/{branch}:{PLAN_FILE}"), PLAN_FILE)
+        return identifier(raw.get("milestone") if isinstance(raw, dict) else None)
+    except (ValueError, OSError) as error:
+        with suppress(ValueError, OSError):
+            if checkout_origin(origin, destination, branch):
+                state, _, _, _ = branch_state(destination, branch)
+                with lock(state / "run.lock"):
+                    Progress(destination, branch).stopped(error)
+        raise
 
 
 def start(repo_url, *, check=False, retry_blocked=True):
@@ -212,12 +244,7 @@ def start(repo_url, *, check=False, retry_blocked=True):
             print("Checking for Hybrid Coder updates", flush=True)
             update_checkout(ROOT, "main", controller=True)
             install_launchers(ROOT)
-            ensure_checkout(origin, destination, branch)
-            plan = destination / PLAN_FILE
-            if not plan.is_file():
-                raise ValueError(f"Commit {PLAN_FILE} to {branch} in the target repository first. See docs/plan-to-push.md.")
-            raw = parse_json(git(destination, "show", f"refs/remotes/origin/{branch}:{PLAN_FILE}"), PLAN_FILE)
-            milestone = identifier(raw.get("milestone") if isinstance(raw, dict) else None)
+            milestone = launch_plan(origin, destination, branch)
             print(f"Starting milestone {milestone} on {branch} with push enabled", flush=True)
             command = [sys.executable, "-B", str(ROOT / "bin/hybrid-coder"), "implement",
                        "--branch", branch, "--milestone", milestone, "--push"]

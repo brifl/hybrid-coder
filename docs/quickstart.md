@@ -8,13 +8,27 @@
 
 **Use that same command to start, resume or retry.** It authorizes a push to `main` after all checks pass if the plan uses `mechanical` review. A `targeted` plan stops for review. No per-file prompts.
 
-If a task ran out of submissions or formatting retries, the next launch keeps verified tasks and grants the blocked task one fresh ten-minute round on the same revision. It continues the milestone if the task passes. An interruption resumes the existing round. Use `--no-retry-blocked` to leave an exhausted task stopped.
+If you see **Time budget expired before generation** or **Submission budget exhausted**, repeat the same command. It gives the blocked task a fresh ten-minute round on the same revision and keeps verified tasks. After an interruption, it reuses saved replies and resumes unfinished checks. Use `--no-retry-blocked` to leave an exhausted task stopped.
 
 If Qwen runs out of output tokens, Hybrid Coder keeps the last complete candidate and requests JSON with thinking off on subsequent calls. No configuration change is needed.
 
 ## First time only
 
-Use WSL2 with Python 3.11 or newer. On Ubuntu, install missing tools with `sudo apt install python3 git bubblewrap util-linux`. Skip the clone if you already have Hybrid Coder.
+Use WSL2 with Python 3.11 or newer. On Ubuntu, install missing tools with `sudo apt install python3 git bubblewrap util-linux pipx`. Existing installations also need Ruff 0.14.10. The controller checks the version before it asks Qwen for code.
+
+```bash
+pipx install ruff==0.14.10
+```
+
+If you already use another Ruff or do not use pipx, install the pin privately in WSL instead. Install `python3-venv` if needed. Hybrid Coder looks here first, then on PATH and in `~/.local/bin`. You can leave the environment inactive.
+
+```bash
+pin="$HOME/.local/share/hybrid-coder/ruff-0.14.10"
+python3 -m venv "$pin"
+"$pin/bin/python" -m pip install --only-binary=:all: ruff==0.14.10
+```
+
+Skip the clone if you already have Hybrid Coder.
 
 ```bash
 cd /mnt/c/src
@@ -34,16 +48,31 @@ Have the frontier LLM follow **[docs/frontier-setup.md](frontier-setup.md)** to 
 ./hybrid-coder-start.sh --check https://github.com/YOUR_ACCOUNT/YOUR_PROJECT.git
 ```
 
-Look for the expected milestone, SHA and `Setup check passed`. This tests the remote plan, sandbox and one short model chat. It sends no project source and makes no push. Omit the URL to test just the workstation and model.
+Look for the expected milestone, SHA, `Ruff OK`, `Sandbox OK` and `Setup check passed`. This tests the remote plan, formatting tool, sandbox and one short model chat. It sends no project source and makes no push. Omit the URL to test just the workstation and model.
+
+## Try a real coding run
+
+From the Hybrid Coder checkout with your normal `.env`, run this once after an upgrade.
+
+```bash
+./bin/hybrid-coder smoke
+```
+
+This uses your configured model, Bubblewrap, Ruff and Git. Each invocation creates a fresh temporary project and a local bare remote. Only local file transport is enabled for Git. The example checks seven cases for a converter and three for a sum command. It repeats those ten plus an independent integration case on the release commit.
+
+Look for **Smoke passed**. It confirms one local push, the frontier handoff, a clean fast-forwarded example and a replay with zero additional calls or pushes. In the printed temporary directory, open `example/.hybrid/state.md` and compare `example/docs/implemented/duration-tools.md` with the Python files. The diagnostic log appears only if an event occurred. Review the notes for accuracy. The temporary directory contains private evidence and may disappear on restart. Another smoke command starts fresh.
 
 ## After launch
 
-The launcher updates Hybrid Coder, installs commands in `~/.local/bin` and clones or fast-forwards the target under `/mnt/c/src/`. Override the folder or branch with `HYBRID_CODER_ROOT` or `HYBRID_CODER_BRANCH`. The remote branch's `.hybrid/plan.json` selects the milestone. Use a new milestone ID for the next plan.
+The launcher updates Hybrid Coder on a clean `main` checkout. It keeps an explicitly selected review branch or detached revision. It installs commands in `~/.local/bin` and clones or fast-forwards the target under `/mnt/c/src/`. Override the target folder or branch with `HYBRID_CODER_ROOT` or `HYBRID_CODER_BRANCH`. The remote branch's `.hybrid/plan.json` selects the milestone. Use a new milestone ID for the next plan.
 
-Read a saved run without contacting the model or remote from the **target** checkout.
+Keep **`.hybrid/state.md` in the target checkout** open in VS Code. Read the heading and the action below it. While Qwen or the controller owns the work, you can leave it running. When the owner is Human or Frontier, follow that action. The UTC time is the last saved step. If the process dies abruptly, a file cannot detect that by itself. Repeat the launch to reconcile the receipts.
+
+Read a saved run from the **target** checkout without contacting the model or remote.
 
 ```bash
 cd /mnt/c/src/YOUR_PROJECT
+cat .hybrid/state.md
 ~/.local/bin/hybrid-coder status --branch main
 ```
 
@@ -51,8 +80,36 @@ cd /mnt/c/src/YOUR_PROJECT
 | --- | --- |
 | `PUBLISHED` | The remote confirmed the tested commit. Fast-forward your local target with `git pull --ff-only` on the selected branch. |
 | `IN_REVIEW` | Inspect the saved diff and final checks. Publication is paused. |
+| `INTERRUPTED` | Repeat the same launch. A saved reply or completed check is reused. A request without a saved reply stops for reconciliation. |
 | `ENVIRONMENT_BLOCKED` | Read the red error first. For HTTP 401 or 403 check model access and gateway permissions. Run `--check` again, then repeat the original launch. |
-| `BLOCKED` | If the report says the task exhausted its budget, repeat the original command. Otherwise follow the recovery instructions. |
-| `PUSH_BLOCKED` or `REMOTE_MOVED` | Follow the recovery instructions in the report. Keep the saved run. |
+| `BLOCKED` | Repeat the launch for an exhausted budget or expired round. If a model request is uncertain or an individual case timed out, inspect the saved run before starting new work. |
+| `PUSH_BLOCKED` | Fix Git access and repeat the launch. The controller checks the remote for the tested commit before any further push. |
+| `REMOTE_MOVED` | Keep the saved candidate. Ask the frontier reviewer to reconcile it with the new branch head and prepare a fresh milestone ID. |
 
 Errors are red in a terminal. Redirected output, saved reports and terminals with `NO_COLOR=1` use plain text.
+
+## Learn from retries
+
+In the target checkout, open `.hybrid/diagnostics.jsonl` after the first issue. Each line is one event. A `resumed` event follows an interruption. A `recovery_started` event marks an authorized new round or deadline renewal. A repaired task adds `recovered` when its checks pass. To count events across milestones, run this in the target root.
+
+```bash
+python3 - <<'PY'
+from collections import Counter
+import json
+from pathlib import Path
+log = Path(".hybrid/diagnostics.jsonl")
+events = Counter()
+if log.exists():
+    for line in log.read_text(encoding="utf-8").splitlines():
+        row = json.loads(line)
+        events[(row.get("milestone"), row.get("task"), row["event"])] += 1
+for key, count in events.most_common():
+    print(count, *key)
+PY
+```
+
+Look for repeated case IDs, rejected edits and `confusion` events. A short, reviewed example can help the frontier model clarify the next contract. A pattern across different projects may justify a shared prompt change. Treat the file as private. Free text can contain sensitive details even after redaction.
+
+The controller excludes the two local files through Git's local exclude file, including in older projects. Keep the example [ignore rules](../examples/python-milestone/.gitignore) in new projects. Commit the plan and checks normally. A run never needs the log to resume. The durable record lives in the run directory printed by `status`.
+
+After publication, give the frontier model the project URL, branch and milestone ID. It can read `docs/implemented/<milestone>.md` and the matching commit. No need to paste a private log.

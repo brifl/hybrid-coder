@@ -1,6 +1,6 @@
 # Unattended projects in VS Code
 
-**Design status.** The Continue CLI example below can be used today. The Hybrid Coder commands and interfaces in the rest of this document are implementation targets for full Codex with GPT-6.2 Astra at Extra High.
+**Design status.** The Continue CLI example below can be used today. The Hybrid Coder commands and interfaces in the rest of this document are implementation targets for Codex.
 
 ## Try two unattended edits with Continue
 

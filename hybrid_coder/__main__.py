@@ -101,6 +101,7 @@ class Parser(argparse.ArgumentParser):
 def main():
     parser = Parser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("smoke", help="Run the two-task example with the configured model and a fresh local Git remote.")
     run = commands.add_parser("run", help="Start or resume one trial.")
     run.add_argument("--run-dir", required=True, type=Path)
     run.add_argument("--condition", choices=("ordinary", "guided"), default="ordinary")
@@ -136,6 +137,9 @@ def main():
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, interrupt)
     try:
+        if args.command == "smoke":
+            from .smoke import smoke
+            return smoke()
         if args.command == "start":
             from .start import start
             if not args.repo_url and not args.check:
@@ -160,7 +164,9 @@ def main():
             return 0
         return 2 if record["outcome"] in ("timeout", "verifier_error", "source_error") else 1
     except KeyboardInterrupt:
-        if args.command == "implement":
+        if args.command == "smoke":
+            print("Interrupted. Evidence stays in the printed directory. Another smoke run starts fresh.", file=sys.stderr)
+        elif args.command == "implement":
             print(f"Interrupted. Run hybrid-coder status --branch {args.branch} or repeat the launch to resume.", file=sys.stderr)
         else:
             print("Interrupted. Repeat the run command with the same inputs to resume.", file=sys.stderr)

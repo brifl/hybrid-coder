@@ -9,8 +9,14 @@ from unittest.mock import patch
 
 from hybrid_coder.live_worker import LiveWorker
 from hybrid_coder.project001 import ROOT
+from hybrid_coder.quality import check_tool
 from hybrid_coder.start import git_credentials, load_env, repo_identity
-from test_m2 import create, endpoint
+from test_m2 import endpoint
+
+
+def create(path, content):
+    return json.dumps({"kind": "edit", "documentation": "Prints the requested greeting.",
+                       "edits": [{"op": "create", "path": path, "content": content}]})
 
 
 def git(root, *args):
@@ -93,6 +99,7 @@ class StartTests(unittest.TestCase):
         self.environment = {key: value for key, value in os.environ.items()
                             if key not in ("GITHUB_TOKEN",) and not key.startswith("HYBRID_CODER_")}
         self.environment.update(HOME=str(self.root / "home"), XDG_STATE_HOME=str(self.root / "state"))
+        self.environment["PATH"] = os.pathsep.join((str(check_tool().parent), self.environment["PATH"]))
         self.target = self.root / "projects with spaces/app"
 
     @staticmethod

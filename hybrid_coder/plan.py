@@ -13,6 +13,8 @@ from .sandbox import run_isolated
 
 
 PLAN_FILE = ".hybrid/plan.json"
+STATE = ".hybrid/state.md"
+LOG = ".hybrid/diagnostics.jsonl"
 CODER_GUIDE = ROOT / "docs/local-coder.md"
 VERIFIER = Path(__file__).with_name("plan_probe.py")
 LIMITS = {"candidate_submissions": 3, "format_retries": 2, "max_tokens": 16384,
@@ -40,6 +42,10 @@ class Plan:
     @property
     def write_paths(self):
         return sorted({path for task in self.tasks for path in task.write_paths})
+
+    @property
+    def notes_path(self):
+        return f"docs/implemented/{self.milestone}.md"
 
 
 def identifier(value):
@@ -143,8 +149,9 @@ def _load_plan(base):
         raise ValueError("Use plan version 1 and a mechanical or targeted review policy.")
     design = {path: text(read_pinned(base, path))
               for path in distinct(raw["design_docs"], path_name)}
-    if any(PurePosixPath(path).parts[:2] == (".hybrid", "checks") or path == PLAN_FILE for path in design):
-        raise ValueError("Design docs must be separate from the plan and check fixtures.")
+    if any(path.casefold().startswith(".hybrid/checks/") or path.casefold() in (PLAN_FILE, STATE, LOG)
+           for path in design):
+        raise ValueError("Design docs must be separate from the plan, local progress and check fixtures.")
     acceptance = {key: text(item["requirement"])
                   for key, item in indexed(raw["acceptance"], "id requirement").items()}
     checks = {}
@@ -176,6 +183,11 @@ def _load_plan(base):
         tasks.append(Task(key, text(item["objective"]), context, paths, task_checks))
     plan = Plan(identifier(raw["milestone"]), design, acceptance, tuple(tasks), checks, raw["review"])
     paths = set(plan.write_paths)
+    notes = base / plan.notes_path
+    if (any(p.casefold() == "docs/implemented" or p.casefold().startswith("docs/implemented/") for p in paths) or
+            any(parent.is_file() or parent.relative_to(base).as_posix() in paths
+                for parent in (notes.parent, notes.parent.parent))):
+        raise ValueError(f"Reserve {plan.notes_path} for the controller. Use a fresh milestone ID.")
     for path in paths:
         if (base / path).is_dir() or any(parent.as_posix() in paths or (base / parent).is_file()
                                          for parent in PurePosixPath(path).parents):
@@ -195,8 +207,11 @@ def _load_plan(base):
     return plan
 
 
-def load_plan(base):
+def load_plan(base, *, pinned=False):
     try:
+        # A working checkout can contain ignored progress files. A Git export cannot.
+        if pinned and any((base / path).exists() for path in (STATE, LOG)):
+            raise ValueError(f"Keep {STATE} and {LOG} untracked for local progress.")
         return _load_plan(base)
     except (ValueError, RecursionError) as error:
         raise ValueError(f"Invalid plan at {PLAN_FILE}: {error}") from error
@@ -204,7 +219,8 @@ def load_plan(base):
 
 def prompt_for(plan, task, source, feedback):
     criteria = dict.fromkeys(criterion for check in task.checks for criterion in plan.checks[check]["covers"])
-    parts = [f"Milestone {plan.milestone}. Task {task.id}.\n{task.objective}",
+    parts = [f"Milestone {plan.milestone}. Task {task.id}. Step {plan.tasks.index(task) + 1} of {len(plan.tasks)}.\n{task.objective}",
+             "The design covers the whole milestone. Implement only this task. Other steps are handled separately.",
              "Allowed files: " + ", ".join(task.write_paths),
              "Acceptance\n" + "\n".join(f"{key} {plan.acceptance[key]}" for key in criteria)]
     parts.extend(f"Design {path}\n{content}" for path, content in plan.design.items())
@@ -255,30 +271,61 @@ def diagnostic_excerpt(stderr):
     return stderr
 
 
+def validate_receipt(group, profile, digest, result, *, partial=False):
+    """Only completed cases of this pinned group can be reused."""
+    if result.get("candidate_sha256") != digest:
+        raise ValueError("Saved check targets another candidate.")
+    ran, failures = result.get("ran"), result.get("failures")
+    cases = profile["cases"]
+    if (type(ran) is not int or not 0 < ran <= len(cases) or not isinstance(failures, list)
+            or result.get("passed") != ran - len(failures)):
+        raise ValueError(f"Inconsistent case counts for {group}.")
+    names = {f"{group}/{case['id']}" for case in cases[:ran]}
+    for failure in failures:
+        name = failure["case"].split(" with args", 1)[0]
+        if name not in names:
+            raise ValueError(f"Inconsistent failing cases for {group}.")
+        names.remove(name)
+    status = "failed" if failures else "passed"
+    if partial and ran < len(cases):
+        status = "checking"
+    if result.get("status") != status or (not partial and ran < len(cases)):
+        raise ValueError(f"Incomplete or inconsistent result for {group}.")
+
+
 def run_checks(journal, plan, target, digest, groups, results, deadline):
     index = len(journal.data.get("tasks_done", []))
     task = plan.tasks[index] if index < len(plan.tasks) else None
     allowed = (*task.context, *task.write_paths) if task else ()
     for group in groups:
+        profile = plan.checks[group]
+        completed = 0
+        failures = []
         if group in results:
-            if results[group]["candidate_sha256"] != digest:
-                raise ValueError("Saved check targets another candidate.")
-            continue
+            result = results[group]
+            validate_receipt(group, profile, digest, result, partial=True)
+            if result["status"] != "checking":
+                continue
+            completed = result["ran"]
+            failures = list(result["failures"])
         check_snapshot(target, digest)
         journal.data.update(state="CHECKING", current_check=group)
         journal.save()
-        print(f"Checking {group}", flush=True)
-        profile = plan.checks[group]
-        failures = []
-        for case in profile["cases"]:
+        suffix = f" from case {completed + 1}" if completed else ""
+        print(f"Checking {group}{suffix}", flush=True)
+        for ran, case in enumerate(profile["cases"][completed:], completed + 1):
             remaining = deadline - time.time()
+            name = f"{group}/{case['id']}"
             if remaining <= 0:
-                journal.block("check_timeout", f"Time budget expired at {group}/{case['id']}.")
+                journal.block("check_deadline", f"Round deadline expired before {name}.")
                 return False
             exit_code, stdout, stderr = run_isolated(target, VERIFIER, [profile["entrypoint"], *case["args"]],
                                                      min(10, remaining), input_data=case["stdin"].encode(), hide_plan=True)
             if exit_code is None:
-                journal.block("check_timeout", f"Timed out at {group}/{case['id']}.")
+                if remaining < 10:
+                    journal.block("check_deadline", f"Round deadline expired during {name}.")
+                else:
+                    journal.block("check_timeout", f"Timed out at {name}.")
                 return False
             if stderr.startswith(("bwrap:", "prlimit:")) or stderr == "Isolated verifier exceeded its output limit.":
                 journal.block("check_verifier_error", f"The sandbox could not provide valid evidence for {group}/{case['id']}.")
@@ -290,10 +337,14 @@ def run_checks(journal, plan, target, digest, groups, results, deadline):
                 if location := source_location(stderr, allowed):
                     failure["location"] = location
                 failures.append(failure)
+            complete = ran == len(profile["cases"])
+            status = ("failed" if failures else "passed") if complete else "checking"
+            results[group] = {"status": status, "passed": ran - len(failures), "ran": ran,
+                              "failures": list(failures), "candidate_sha256": digest}
+            if not complete:
+                journal.save()
         check_snapshot(target, digest)
-        count = len(profile["cases"])
-        results[group] = {"status": "failed" if failures else "passed", "passed": count - len(failures),
-                          "ran": count, "failures": failures, "candidate_sha256": digest}
         journal.data.pop("current_check", None)
+        journal.data.pop("incomplete_failures", None)
         journal.save()
     return True
