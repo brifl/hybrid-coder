@@ -8,7 +8,7 @@
 
 **Use that same command to start, resume or retry.** It authorizes a push to `main` after all checks pass if the plan uses `mechanical` review. A `targeted` plan stops for review. No per-file prompts.
 
-If you see **Time budget expired before generation** or **Submission budget exhausted**, repeat the same command. It gives the blocked task a fresh ten-minute round on the same revision and keeps verified tasks. After an interruption, it reuses saved replies and resumes unfinished checks. Use `--no-retry-blocked` to leave an exhausted task stopped.
+For a **detailed plan**, if you see **Time budget expired before generation** or **Submission budget exhausted**, repeat the same command. It gives the blocked task a fresh ten-minute round on the same revision and keeps verified tasks. After an interruption, it reuses saved replies and resumes unfinished checks. Use `--no-retry-blocked` to leave an exhausted task stopped.
 
 If Qwen runs out of output tokens, Hybrid Coder keeps the last complete candidate and requests JSON with thinking off on subsequent calls. No configuration change is needed.
 
@@ -42,7 +42,7 @@ nano .env
 
 Set **`HYBRID_CODER_BASE_URL`** to your approved model API including `/v1`. Use HTTPS or HTTP on loopback. Set `HYBRID_CODER_API_KEY` only if the model needs a bearer key. Leave `HYBRID_CODER_MODEL` empty for discovery unless you need an exact served ID. Git uses your SSH key, credential helper or optional `GITHUB_TOKEN` for GitHub HTTPS. Keep `.env` private. Exported shell variables take precedence.
 
-Have the frontier LLM follow **[docs/frontier-setup.md](frontier-setup.md)** to prepare the target. The plan, design docs and independent checks must be committed and pushed to the selected branch.
+Have the frontier LLM follow **[docs/frontier-setup.md](frontier-setup.md)** to prepare the target. Push the detailed plan, design docs and independent checks to the selected branch, or follow the brief path below.
 
 ## Check setup without starting work
 
@@ -52,21 +52,43 @@ Have the frontier LLM follow **[docs/frontier-setup.md](frontier-setup.md)** to 
 
 Look for the expected milestone, SHA, `Ruff OK`, `Sandbox OK` and `Setup check passed`. This tests the remote plan, formatting tool, sandbox and one short model chat. It sends no project source and makes no push. Omit the URL to test just the workstation and model.
 
+## Use a brief
+
+The pilot supports a single directory of Python modules. Start with a low-risk feature. Commit [a brief](../examples/brief-milestone/.hybrid/brief.md) at `.hybrid/brief.md` on the remote. If the previous plan remains, name its exact ID after `Baseline:`. Without a plan write `Baseline: none`.
+
+Approve the source scope once, in WSL. This example allows reading and editing root-level Python modules. Use `--pattern 'src/app_*.py'` for a narrower project. Run the profile command from the target checkout with its normal origin. A first launch without a profile clones the project and stops before sending source.
+
+```bash
+cd /mnt/c/src/YOUR_PROJECT
+/mnt/c/src/hybrid-coder/bin/hybrid-coder profile --branch main --pattern '*.py'
+```
+
+Review the printed local file. Check for secrets in the approved source and exclude sensitive modules in `protect`. Keep `review` set to `targeted` while evaluating. See [profile fields and coverage](brief-mode.md#workstation-profile). Never commit this file.
+
+```bash
+cd /mnt/c/src/hybrid-coder
+./hybrid-coder-start.sh --check https://github.com/YOUR_ACCOUNT/YOUR_PROJECT.git
+./hybrid-coder-start.sh https://github.com/YOUR_ACCOUNT/YOUR_PROJECT.git
+```
+
+The first command shows the pin, scope and missing independent coverage. The second launches or resumes. Offline `status` shows stage costs and the private pack location. A brief has a **persistent** ceiling of 32 calls and 30 active minutes by default. The current task has a separate three-submission and two-format-retry limit. Remaining milestone calls cannot reopen an exhausted task. Repeating a blocked brief cannot buy more calls. For a failed proposal or frozen-test defect, keep the evidence and resolve the first conflict before committing a new brief ID. For missing coverage, supply the smallest independent example for each missing criterion or retain manual review.
+
 ## Try a real coding run
 
 From the Hybrid Coder checkout with your normal `.env`, run this once after an upgrade.
 
 ```bash
 ./bin/hybrid-coder smoke
+./bin/hybrid-coder smoke --brief
 ```
 
-This uses your configured model, Bubblewrap, Ruff and Git. Each invocation creates a fresh temporary project and a local bare remote. Only local file transport is enabled for Git. The example checks seven cases for a converter and three for a sum command. It repeats those ten plus an independent integration case on the release commit.
+The second command supplies just the brief and keeps the eleven independent cases private. It also requires passing Qwen-authored tests. Both commands use your configured model, Bubblewrap, Ruff and Git. Each invocation creates a fresh temporary project and a local bare remote. Only local file transport is enabled for Git. The example checks seven cases for a converter and three for a sum command. It repeats those ten plus an independent integration case on the release commit.
 
 Look for **Smoke passed**. It confirms one local push, the frontier handoff, a clean fast-forwarded example and a replay with zero additional calls or pushes. In the printed temporary directory, open `example/.hybrid/state.md` and compare `example/docs/implemented/duration-tools.md` with the Python files. The diagnostic log appears only if an event occurred. Review the notes for accuracy. The temporary directory contains private evidence and may disappear on restart. Another smoke command starts fresh.
 
 ## After launch
 
-The launcher updates Hybrid Coder on a clean `main` checkout. It keeps an explicitly selected review branch or detached revision. It installs commands in `~/.local/bin` and clones or fast-forwards the target under `/mnt/c/src/`. Override the target folder or branch with `HYBRID_CODER_ROOT` or `HYBRID_CODER_BRANCH`. The remote branch's `.hybrid/plan.json` selects the milestone. Use a new milestone ID for the next plan.
+The launcher updates Hybrid Coder on a clean `main` checkout. It keeps an explicitly selected review branch or detached revision. It installs commands in `~/.local/bin` and clones or fast-forwards the target under `/mnt/c/src/`. Override the target folder or branch with `HYBRID_CODER_ROOT` or `HYBRID_CODER_BRANCH`. The remote branch's brief or detailed plan selects the milestone. Use a new milestone ID for the next plan.
 
 Keep **`.hybrid/state.md` in the target checkout** open in VS Code. Read the heading and the action below it. While Qwen or the controller owns the work, you can leave it running. When the owner is Human or Frontier, follow that action. The UTC time is the last saved step. If the process dies abruptly, a file cannot detect that by itself. Repeat the launch to reconcile the receipts.
 
@@ -84,7 +106,7 @@ cat .hybrid/state.md
 | `IN_REVIEW` | Inspect the saved diff and final checks. Publication is paused. |
 | `INTERRUPTED` | Repeat the same launch. A saved reply or completed check is reused. A request without a saved reply stops for reconciliation. |
 | `ENVIRONMENT_BLOCKED` | Read the red error first. For HTTP 401 or 403 check model access and gateway permissions. Run `--check` again, then repeat the original launch. |
-| `BLOCKED` | Repeat the launch for an exhausted budget or expired round. If a model request is uncertain or an individual case timed out, inspect the saved run before starting new work. |
+| `BLOCKED` | For detailed plans repeat the launch for an exhausted budget or expired round. Brief budgets persist. Check the stage and remedy in the report. If a model request is uncertain or an individual case timed out, inspect the saved run before starting new work. |
 | `PUSH_BLOCKED` | Fix Git access and repeat the launch. The controller checks the remote for the tested commit before any further push. |
 | `REMOTE_MOVED` | Keep the saved candidate. Ask the frontier reviewer to reconcile it with the new branch head and prepare a fresh milestone ID. |
 

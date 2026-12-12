@@ -52,7 +52,7 @@ class Index:
 
     def overview(self):
         if not self.files:
-            return "Empty repository. All proposed modules are absent. No discovery operations available. Return a plan now."
+            return "No approved source files exist. All new modules start absent. No discovery operations available. Assign each deliverable once. For a small CLI with shared behavior, plan one implementation task covering the related commands and their helpers together. Never create the same entrypoint again in a later task."
         listing = "\n".join(
             f"{p} ({len(source.splitlines())} lines) "
             + ", ".join(f"{s}:{n}" for s, n in self.symbols[p])

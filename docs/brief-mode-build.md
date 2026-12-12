@@ -2,7 +2,7 @@
 
 [Product and protocol](brief-mode.md) · [Duration example](../examples/brief-milestone/.hybrid/brief.md) · [SetGo replay](../projects/003-setgo-replay/README.md)
 
-This is an implementation assignment for Codex in Hybrid Coder. The current runner executes a committed v1 plan. Build a second input path that produces validated work for that runner. Preserve the WSL handoff and recovery behavior from [PR 1](https://github.com/brifl/hybrid-coder/pull/1). Keep existing evaluation protocols reproducible. Start with Python and the existing CLI, Git, SQLite journal, isolated verifier and local model adapter.
+This file records the original assignment. See [WSL evidence and open limitations](brief-evidence.md) for the implementation results. The current runner executes a committed v1 plan. Build a second input path that produces validated work for that runner. Preserve the WSL handoff and recovery behavior from [PR 1](https://github.com/brifl/hybrid-coder/pull/1). Keep existing evaluation protocols reproducible. Start with Python and the existing CLI, Git, SQLite journal, isolated verifier and local model adapter.
 
 ## Codex kickoff
 

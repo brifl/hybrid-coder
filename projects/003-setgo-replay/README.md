@@ -1,6 +1,6 @@
 # Project 003 · How much guidance does Qwen need?
 
-**Design only.** Compare [a brief](brief.md) with the same brief plus [public interface information](public-interface.md). Use the [pinned manifest](benchmark.json). This is a local experiment. Never launch against SetGo's working checkout, push a commit to GitHub or touch user data.
+**Local feasibility pilot.** See [the measured report](../../docs/brief-evidence.md). Run `./bin/hybrid-coder replay setgo-m3 --source-repo /path/to/read-only-mirror.git --run-root /private/fresh-directory` with the WSL controller and configured local model. Compare [a brief](brief.md) with the same brief plus [public interface information](public-interface.md). Use the [pinned manifest](benchmark.json). This is a local experiment. Never launch against SetGo's working checkout, push a commit to GitHub or touch user data.
 
 ## Keep the answer out of the question
 
@@ -36,7 +36,7 @@ Report the 40-case and 20-case groups separately, full score, independent covera
 
 ## Control results from specification review
 
-All 31 distinct Git blobs listed in the manifest matched their pinned object IDs. A separate offline driver ran each case in a fresh Python process with a private network namespace and disposable application data. Exit status, stdout and stderr were compared directly with the fixture. These results check the historical inputs. The production Bubblewrap verifier and the new Qwen planning workflow still need their own WSL runs.
+All 31 distinct Git blobs listed in the manifest matched their pinned object IDs. A separate offline driver ran each case in a fresh Python process with a private network namespace and disposable application data. Exit status, stdout and stderr were compared directly with the fixture. These results check the historical inputs. The linked WSL report records separate production Bubblewrap results.
 
 | Application | Check pack | Result |
 | --- | --- | --- |

@@ -1,5 +1,8 @@
 # Run a committed plan
 
+This guide covers a detailed version 1 plan. An active [.hybrid/brief.md](brief-mode.md) selects local planning and uses the plan only for its mandatory regression checks. Archive the brief and commit a fresh plan ID to switch back.
+
+
 Install the launcher from the Hybrid Coder checkout on Linux or WSL2. You need Python 3.11+, Git, Bubblewrap, `prlimit` and [Ruff 0.14.10](quickstart.md#first-time-only).
 
 The [human quickstart](quickstart.md) uses `hybrid-coder-start.sh REPO_URL` to install or update the tool, update the target checkout, and launch using `.env` defaults. Give the [frontier setup guide](frontier-setup.md) to the LLM preparing the project. The commands below are for direct control and do not load the launcher's `.env`.

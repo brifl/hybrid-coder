@@ -1,6 +1,14 @@
 # Frontier LLM · prepare a project for Hybrid Coder
 
-**Planned alternative.** [Brief mode](brief-mode.md) delegates decomposition, test authoring and fixture creation locally. This is a design for the next implementation round. Use the instructions below for current version 1 projects. Once the installed controller supports brief mode and the operator has selected it, use the [short planning prompt](brief-mode.md#frontier-prompt) for routine features.
+## Choose the input
+
+For an operator-approved, narrow Python feature, use [the brief template](../examples/brief-milestone/.hybrid/brief.md) and [planning prompt](brief-mode.md#frontier-prompt). Read the previous implementation note first. Commit one UTF-8 `.hybrid/brief.md` on the agreed branch, within 12 KiB. Use a fresh milestone ID. Write `Baseline: none` only when there is no detailed plan. Otherwise name the exact distinct v1 milestone and preserve its green regressions. Include observable acceptance lines in sequence starting at A1. State compatibility-critical public names and edge cases. Offer compact independent CLI examples when the operator approves them. Leave decomposition, development tests, implementation and repair to Qwen.
+
+Hand back the ID, branch, remaining decisions, coverage gaps and one operator command. Ask the human to review the [local policy](brief-mode.md#workstation-profile) once. Never expand it on behalf of a brief. At review, compare outcomes to independent evidence. Qwen tests and a clean local review alone cannot authorize publication. Record preparation, correction and review time and tokens separately if known.
+
+For migrations, compatibility-sensitive projects or an unsupported scope, use the detailed instructions below. Archive the active brief and commit a fresh v1 ID to return to detailed mode. Never launch a real target without authorization.
+
+## Detailed plan workflow
 
 **Your job is to make the next task unambiguous for a fresh local coder.** Correct the target project's design, plan and independent checks within the human's scope. Leave application code for the local coder. Stop before launching the milestone. The normal launch authorizes a push.
 

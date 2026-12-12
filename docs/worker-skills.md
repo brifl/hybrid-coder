@@ -2,6 +2,10 @@
 
 A skill is a versioned set of instructions for one recurring coding task. It tells Qwen what information it will receive, what change to make and how to return a result. The controller owns dispatch, permitted paths, test execution, retry limits and acceptance. A project can reuse the same skills with different source files and test profiles.
 
+## Brief mode pilot
+
+For a [committed brief](brief-mode.md), the controller dispatches small versioned prompts for discovery and planning, test design and fresh review. See [the planner](../hybrid_coder/planner.py), [case generator](../hybrid_coder/brief_tests.py) and [review stage](../hybrid_coder/brief_execute.py). Each starts from explicitly selected data and returns JSON. The controller pins the plan, runs the generated cases against the base and freezes the test pack outside the checkout. The [edit skill](local-coder.md) receives the current scoped source and the relevant development checks. Repairs see the first observed mismatch. Independent fixtures and prior transcripts stay outside prompts. Worker tests never supply independent coverage.
+
 ## First three skills
 
 | Skill | Selected when | Inputs given to Qwen | Expected result |

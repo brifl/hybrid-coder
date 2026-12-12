@@ -1,6 +1,6 @@
 # Local planning from a feature brief
 
-**Proposed Python workflow** · [Build checkpoints](brief-mode-build.md) · [Example input](../examples/brief-milestone/.hybrid/brief.md) · [SetGo experiment](../projects/003-setgo-replay/README.md)
+**Python pilot** · [Build checkpoints](brief-mode-build.md) · [Example input](../examples/brief-milestone/.hybrid/brief.md) · [SetGo experiment](../projects/003-setgo-replay/README.md)
 
 The goal is to spend fewer frontier tokens per **accepted** feature. In SetGo's [M2](https://github.com/brifl/setgo/commit/18a75883f507627983e1d43d06affe44aa684c18) and [M3](https://github.com/brifl/setgo/commit/f5a842e22706b1e501d04acae282064211b06f16) planning commits, verification code and fixtures accounted for 626 of 802 and 725 of 1,019 added lines respectively. These counts identify work to delegate. Token savings require separate measurement.
 
@@ -19,7 +19,7 @@ The goal is to spend fewer frontier tokens per **accepted** feature. In SetGo's 
 
 ## Frontier prompt
 
-Copy this into the planning chat once the installed controller supports brief mode.
+Copy this into the planning chat for a profile-approved feature.
 
 > Write one Hybrid Coder feature brief for the agreed change. Read the current brief or plan ID, the latest implementation note and only the product documentation needed to make decisions. Use the example format. Specify observable results, critical edge cases, hard constraints and exclusions. Give exact interfaces only where another consumer depends on them. Leave file discovery, decomposition, detailed design, tests, fixtures and implementation to the local worker. Aim for 300–700 words, less for a small request. Ask only about a consequential unresolved choice. When authorized, commit the brief and return the branch, milestone ID and launch command.
 
@@ -50,6 +50,40 @@ Use the same selector in the URL launcher, direct CLI and setup check. `--check`
 Bind a reusable operator-approved profile to repository identity and branch on the workstation. The profile sets readable and writable roots or filename patterns, permitted file creation, protected paths, allowed check profiles, coverage mappings, budgets and the strongest allowed publication mode. Ship narrow profiles for the disposable examples and a setup helper for ordinary Python projects. Show the effective scope at setup. An unconfigured real project stops with one actionable setup command. A remote brief or model response can narrow authority only.
 
 For this release, support edits and new files within approved Python source roots. Protect Git metadata, credentials, environment files, `.hybrid/`, workflows, existing checks, verification code, deployment configuration and controller-owned documentation. Reject absolute paths, traversal, aliases, symlinks, path collisions, deletes and permission changes. Resolve the worker's proposals to exact paths before execution. Qwen has no direct repository, shell, Git, network, credential or publication access.
+
+## Workstation profile
+
+In the target checkout run `hybrid-coder profile --branch main --pattern '*.py'`. Edit the printed file under `$XDG_CONFIG_HOME/hybrid-coder/profiles` or `$HOME/.config/hybrid-coder/profiles`. Keep the generated identity. It hashes the configured origin and full branch ref. Changing origin spelling or branch selects a different profile. See the [example](../examples/brief-milestone/profile.example.json).
+
+| Field | Operator decision |
+| --- | --- |
+| `pattern`, `create`, `protect` | Use a filename or prefix wildcard in one fixed directory, for example `src/app_*.py`. The same filter applies to reads and writes. Set `create` false to restrict to existing files. List excluded exact paths in `protect`. Check for embedded secrets before approving source. |
+| `review` | Default `targeted`. Set `mechanical` only for trusted, low-risk work with approved independent coverage. Risk detection is conservative and incomplete. Keep migrations and security-sensitive projects targeted. |
+| `examples`, `checks` | Only enable `examples` for independently reviewed brief examples. All supplied examples must pass. Each local check entry has a `fixture` object with the existing `entrypoint` and `cases` fields, plus `covers` containing current acceptance IDs. Confirm mappings whenever the brief changes. Independent fixtures stay outside prompts. |
+| `regressions` | To require a retained development pack add an object with its absolute `path`, `sha256` from status and `parent` from the pack. Keep this file private and back it up with the profile. A missing registered pack stops launch. It never supplies independent coverage. |
+| `context` | Optional reviewed public interface text up to 8192 UTF-8 bytes. No file references, secrets or hidden tests. |
+| `calls`, `seconds` | Lower either persistent ceiling to cap local use. Maximum 32 calls and 1800 active seconds. |
+
+For a new brief with a retained plan, use the previous exact ID even across multiple briefs. The old plan must parse and its entrypoints must exist. Run coverage is pinned to this revision and profile. Replacing inputs in the middle of a run invalidates reuse. Restore the pinned inputs or start from a fresh milestone ID.
+
+The development pack uses isolated scripts or CLI cases with controller-generated names. Cases run with a read-only view of approved Python files and temporary storage. Keep shared helpers within the pattern. Only independent checks can grant new feature coverage. A green test against the base can serve as a regression. Each task must also show a failing development case before edits. The validator rejects obvious harness errors and trivial tests but cannot prove semantic quality.
+
+Private `plan.json`, `worker-tests.json`, `review-1.json`, `candidate.diff`, `record.sqlite3` and `report.md` are in the run directory printed by `status` as stages complete. Preserve this directory. Repair malformed proposals before freezing. Once frozen, a test defect needs a reviewed new revision and fresh ID. A lost inference receipt requires reconciliation. Avoid deleting the run to bypass a budget or uncertainty.
+
+### Measuring recurring effort
+
+Optionally pass a private file to `hybrid-coder status --branch main --effort /path/to/effort.json`. This prints manually reported totals separately and leaves the run unchanged. Use nonnegative integers. Enter zero only for measured zero. A missing measurement (`null`) makes the corresponding total unknown.
+
+```json
+{
+  "preparation": {"operator_seconds": null, "frontier_output_tokens": null},
+  "review": {"operator_seconds": null, "frontier_output_tokens": null},
+  "corrections": {"operator_seconds": null, "frontier_output_tokens": null},
+  "abandoned": {"operator_seconds": null, "frontier_output_tokens": null}
+}
+```
+
+The controller records local token counts when returned by the endpoint. No frontier service receives this file. Count each attempt once across a batch. The cost comparison needs the number of independently accepted features and matched detailed-plan measurements.
 
 ### Local skills and tools
 

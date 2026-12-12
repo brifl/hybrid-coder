@@ -14,13 +14,13 @@ Run a Python milestone from a Linux or WSL terminal. A local model proposes edit
 
 **One-time WSL setup** — Hybrid Coder uses Ruff 0.14.10. Install it with `pipx install ruff==0.14.10` or follow the [private installation instructions](docs/quickstart.md#first-time-only) to keep another Ruff version for your own projects.
 
-Once the frontier model has committed a new plan, run this from the Hybrid Coder checkout. Replace the URL with your project.
+Once the selected branch contains a new detailed plan or an [approved brief](docs/quickstart.md#use-a-brief), run this from the Hybrid Coder checkout. Replace the URL with your project.
 
 ```bash
 ./hybrid-coder-start.sh https://github.com/YOUR_ACCOUNT/YOUR_PROJECT.git
 ```
 
-The launcher fetches the selected branch (`main` by default), finds `.hybrid/plan.json` and authorizes a fast-forward push for a `mechanical` plan. A `targeted` plan stops for review. Repeat the command to resume or retry an exhausted task. Add `--check` before the URL for a setup check with a short model probe and no task or push.
+The launcher fetches the selected branch (`main` by default), selects `.hybrid/brief.md` when present and otherwise runs `.hybrid/plan.json`. A brief requires a local repository profile. Only mechanical review with complete independent coverage can publish automatically. A `targeted` plan stops for review. Repeat the command to resume. Only detailed plans renew an exhausted task budget. Add `--check` before the URL for a setup check with a short model probe and no task or push.
 
 **Open `.hybrid/state.md` in the target checkout.** The first line of the rendered file says who acts next. It also shows the current task, verified tasks, model calls, check totals and any blocker. The launcher keeps state and [diagnostics](docs/quickstart.md#learn-from-retries) local. After a push, the frontier model can read `docs/implemented/<milestone>.md` on the selected branch.
 
@@ -28,7 +28,7 @@ The launcher fetches the selected branch (`main` by default), finds `.hybrid/pla
 
 How much design guidance does a smaller model need to finish real changes with less frontier usage and less supervision? A detailed plan has a cost of its own. We count planning, review, corrections and abandoned attempts when comparing the hybrid workflow with full Codex.
 
-**Next experiment · [Local planning from a feature brief](docs/brief-mode.md)** (specification only). ChatGPT writes one short Markdown file. Qwen explores the project, proposes the plan, writes tests and implements the feature. The controller checks the result independently. See the [example brief](examples/brief-milestone/.hybrid/brief.md), [implementation checkpoints](docs/brief-mode-build.md) and [SetGo replay](projects/003-setgo-replay/README.md). Until brief mode ships, use the committed plan workflow above.
+**[Brief mode pilot](docs/brief-mode.md)** lets Qwen explore approved Python source, propose tasks and interfaces, write its own tests, implement, repair and review. Start with `./bin/hybrid-coder smoke --brief`. The duration example has [one input file](examples/brief-milestone/.hybrid/brief.md) and an independent 11-case gate. See the [WSL results and limitations](docs/brief-evidence.md) before using it on an application. Keep detailed plans for sensitive migrations and multi-module compatibility work.
 
 Codex maintains the framework and its tests. Qwen implements features in target projects. The first worker runs on an RTX 4090 with a 64K context.
 
@@ -36,9 +36,9 @@ Codex maintains the framework and its tests. Qwen implements features in target 
 
 | Owner | Action | Handoff |
 | --- | --- | --- |
-| Frontier | Agree on intended behavior with the human. Write the contract, ordered tasks, allowed files and independent checks. | Give the human the launch command and the new milestone ID. |
+| Frontier | Agree on intended behavior with the human. Write a short brief with observable acceptance criteria or a detailed contract with tasks and checks. | Give the human the launch command and the new milestone ID. |
 | Human | Confirm the project, branch and review policy. Launch once. | Let the controller run until it stops. |
-| Qwen | Implement and repair one task at a time. Describe the actual behavior in each edit response. Flag ambiguity or ask a blocking question. | The controller applies scoped edits and checks the result. |
+| Qwen | In brief mode, plan the work and author development tests. Implement and repair one task at a time. Describe the actual behavior in each edit response. Flag ambiguity or ask a blocking question. | The controller applies scoped edits and checks the result. |
 | Controller | Collect the passing notes, normalize line endings, lint and format changed Python, then rerun every check on the exact candidate commit. | Publish when authorized or identify the next person and action. |
 | Frontier | Compare the published code, behavior notes and checks with the design. Resolve gaps, update the roadmap and prepare the next plan. | Ask the human only for product choices or launch authorization. |
 
