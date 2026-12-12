@@ -17,6 +17,9 @@ from .plan_git import GitError, commit_candidate, fetch_head, git, publish_commi
 from .plan_recovery import LEGACY_LIMITS, recover, refresh_diagnostic, retryable
 from .plan_status import save_report, summarize
 from .project001 import sha
+from .progress import track_run
+from .quality import QualityError, check_tool
+from .release import prepare_release
 from .sandbox import run_isolated
 from .workspace import candidate_diff, export_tree, snapshot, tree_hash
 
@@ -118,12 +121,22 @@ def run_milestone(journal, plan, repo, root, worker, lease):
     if record["state"] == "BLOCKED":
         return
     if "commit" not in record:
-        commit = commit_candidate(repo, root, record, candidate, digest, plan.write_paths)
+        record["state"] = "FORMATTING"
+        journal.save()
+        print("Preparing implementation notes, linting and formatting changed files", flush=True)
+        try:
+            release, digest = prepare_release(root, record, plan, candidate, digest)
+        except QualityError as error:
+            journal.block("quality", str(error))
+            return
+        paths = [*plan.write_paths, plan.notes_path]
+        commit = commit_candidate(repo, root, record, release, digest, paths)
         record.update(commit=commit, final_sha256=digest, final_started_at=time.time())
         journal.save()
     result = record.setdefault("final_checks", {})
     target = root / "verified"
     check_snapshot(target, record["final_sha256"])
+    artifact(root / "candidate.diff", candidate_diff(root / "base", target, [*plan.write_paths, plan.notes_path]))
     if not run_checks(journal, plan, target, record["final_sha256"], plan.checks, result,
                       record["final_started_at"] + LIMITS["elapsed_seconds"]):
         return
@@ -148,6 +161,7 @@ def publish(journal, repo, root, origin, ref, lease):
         return
     publication = row.setdefault("publication", {"attempts": 0})
     if current != commit:
+        publication.pop("detail", None)
         publication.update(state="pending", attempts=publication["attempts"] + 1, authorized_by=os.getuid())
         journal.save()
         try:
@@ -199,7 +213,7 @@ def check_environment(target):
 
 def implement(directory, branch, milestone, authorize_push, worker_factory=None, *, retry_blocked=True):
     state, key, ref, origin = branch_state(directory, branch)
-    with lock(state / "run.lock") as lease, ExitStack() as resources:
+    with lock(state / "run.lock") as lease, track_run(directory, branch) as progress, ExitStack() as resources:
         repo = state / "objects.git"
         if not (repo / "HEAD").is_file():
             git(state, "init", "--bare", "--template=", "objects.git")
@@ -211,6 +225,7 @@ def implement(directory, branch, milestone, authorize_push, worker_factory=None,
         root = state / selected
         root.mkdir(mode=0o700, exist_ok=True)
         previous = read_record(root)
+        progress.resume(previous)
         base = previous["binding"]["base"] if previous else head
         if previous and previous.get("state") == "PUBLISHED":
             return save_report(root, previous)
@@ -229,6 +244,8 @@ def implement(directory, branch, milestone, authorize_push, worker_factory=None,
         plan = load_plan(root / "base")
         if plan.milestone != selected:
             raise ValueError("Requested milestone is absent from the selected remote revision.")
+        if (root / "base" / plan.notes_path).exists():
+            raise ValueError(f"Plan {plan.milestone} already has implementation notes. Prepare a fresh milestone ID.")
         database = resources.enter_context(closing(sqlite3.connect(root / "record.sqlite3")))
         binding = binding_for(base, plan, key, ref)
         if recovering:
@@ -236,6 +253,7 @@ def implement(directory, branch, milestone, authorize_push, worker_factory=None,
             journal = recover(database, binding, previous, root, plan)
         else:
             journal = open_journal(database, binding, previous, root)
+        journal.after_save = progress.update
         row = journal.data
         artifact(state / "active-milestone", (selected + "\n").encode())
         row.setdefault("tasks", [task.id for task in plan.tasks])
@@ -260,6 +278,7 @@ def implement(directory, branch, milestone, authorize_push, worker_factory=None,
         try:
             if not row.get("verified"):
                 check_environment(root / "base")
+                check_tool()
             run_milestone(journal, plan, repo, root, get_worker, lease)
             if row.get("verified") and plan.review == "mechanical" and authorize_push:
                 check_snapshot(root / "verified", row["final_sha256"])

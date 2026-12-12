@@ -14,7 +14,13 @@ If Qwen runs out of output tokens, Hybrid Coder keeps the last complete candidat
 
 ## First time only
 
-Use WSL2 with Python 3.11 or newer. On Ubuntu, install missing tools with `sudo apt install python3 git bubblewrap util-linux`. Skip the clone if you already have Hybrid Coder.
+Use WSL2 with Python 3.11 or newer. On Ubuntu, install missing tools with `sudo apt install python3 git bubblewrap util-linux pipx`. Existing installations also need Ruff. The controller checks the version before it asks Qwen for code. It looks on PATH and then in `~/.local/bin`.
+
+```bash
+pipx install ruff==0.14.10
+```
+
+Skip the clone if you already have Hybrid Coder.
 
 ```bash
 cd /mnt/c/src
@@ -34,16 +40,31 @@ Have the frontier LLM follow **[docs/frontier-setup.md](frontier-setup.md)** to 
 ./hybrid-coder-start.sh --check https://github.com/YOUR_ACCOUNT/YOUR_PROJECT.git
 ```
 
-Look for the expected milestone, SHA and `Setup check passed`. This tests the remote plan, sandbox and one short model chat. It sends no project source and makes no push. Omit the URL to test just the workstation and model.
+Look for the expected milestone, SHA, `Ruff OK`, `Sandbox OK` and `Setup check passed`. This tests the remote plan, formatting tool, sandbox and one short model chat. It sends no project source and makes no push. Omit the URL to test just the workstation and model.
+
+## Try a real coding run
+
+From the Hybrid Coder checkout with your normal `.env`, run this once after an upgrade.
+
+```bash
+./bin/hybrid-coder smoke
+```
+
+This uses your configured model, Bubblewrap, Ruff and Git. Each invocation creates a fresh temporary project and a local bare remote. Only local file transport is enabled for Git. The example asks for a duration converter and a sum command, then checks five final cases. Watch the printed state file and inspect the two task notes in the verified tree.
+
+Look for **Smoke passed**. It confirms a local push, the frontier handoff, clean checkout and a replay of the saved result without another model call. Review the note text against the code yourself. A passing check cannot establish whether the prose is accurate. The printed temporary directory contains private evidence and may disappear on restart. This command leaves the controller branch unchanged.
 
 ## After launch
 
 The launcher updates Hybrid Coder, installs commands in `~/.local/bin` and clones or fast-forwards the target under `/mnt/c/src/`. Override the folder or branch with `HYBRID_CODER_ROOT` or `HYBRID_CODER_BRANCH`. The remote branch's `.hybrid/plan.json` selects the milestone. Use a new milestone ID for the next plan.
 
-Read a saved run without contacting the model or remote from the **target** checkout.
+Keep **`.hybrid/state.md` in the target checkout** open in VS Code. Read the heading and the action below it. While Qwen or the controller owns the work, you can leave it running. When the owner is Human or Frontier, follow that action. The UTC time is the last saved step. If the process dies abruptly, a file cannot detect that by itself. Repeat the launch to reconcile the receipts.
+
+Read a saved run from the **target** checkout without contacting the model or remote.
 
 ```bash
 cd /mnt/c/src/YOUR_PROJECT
+cat .hybrid/state.md
 ~/.local/bin/hybrid-coder status --branch main
 ```
 
@@ -56,3 +77,29 @@ cd /mnt/c/src/YOUR_PROJECT
 | `PUSH_BLOCKED` or `REMOTE_MOVED` | Follow the recovery instructions in the report. Keep the saved run. |
 
 Errors are red in a terminal. Redirected output, saved reports and terminals with `NO_COLOR=1` use plain text.
+
+## Learn from retries
+
+In the target checkout, open `.hybrid/diagnostics.jsonl` after the first issue. Each line is one event. A repair keeps the failure history and adds a `recovered` event. To count events across milestones, run this in the target root.
+
+```bash
+python3 - <<'PY'
+from collections import Counter
+import json
+from pathlib import Path
+log = Path(".hybrid/diagnostics.jsonl")
+events = Counter()
+if log.exists():
+    for line in log.read_text(encoding="utf-8").splitlines():
+        row = json.loads(line)
+        events[(row.get("milestone"), row.get("task"), row["event"])] += 1
+for key, count in events.most_common():
+    print(count, *key)
+PY
+```
+
+Look for repeated case IDs, rejected edits and `confusion` events. A short, reviewed example can help the frontier model clarify the next contract. A pattern across different projects may justify a shared prompt change. Treat the file as private. Free text can contain sensitive details even after redaction.
+
+The controller excludes the two local files through Git's local exclude file, including in older projects. Keep the example [ignore rules](../examples/python-milestone/.gitignore) in new projects. Commit the plan and checks normally. A run never needs the log to resume. The durable record lives in the run directory printed by `status`.
+
+After publication, give the frontier model the project URL, branch and milestone ID. It can read `docs/implemented/<milestone>.md` and the matching commit. No need to paste a private log.

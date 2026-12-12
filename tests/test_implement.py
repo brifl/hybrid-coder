@@ -24,11 +24,13 @@ def git(root, *args):
 
 
 def create(path, code):
-    return {"kind": "edit", "edits": [{"op": "create", "path": path, "content": code}]}
+    return {"kind": "edit", "documentation": f"Implements the CLI in {path}.",
+            "edits": [{"op": "create", "path": path, "content": code}]}
 
 
 def replace(before, after):
-    return {"kind": "edit", "edits": [{"path": "tools/say.py", "before": before, "after": after}]}
+    return {"kind": "edit", "documentation": "Corrects the CLI result.",
+            "edits": [{"path": "tools/say.py", "before": before, "after": after}]}
 
 
 def fenced(value):
@@ -43,12 +45,12 @@ class FenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             decode_response(raw, paths)  # Frozen evaluation parser remains strict.
         for good in (raw, raw.replace(b"json", b""), b"  " + raw.replace(b"\n", b"\r\n") + b"\n"):
-            self.assertEqual(decode_response(unwrap_json(good), paths), response)
+            self.assertEqual(decode_response(unwrap_json(good), paths, milestone=True), response)
         for bad in (raw + b" extra", b"intro " + raw, raw + b"\n" + raw, raw[:-1],
                     raw.replace(b"json", b"python"), raw + b" " * 65536,
                     raw.replace(b'"kind":', b'"kind":"edit","kind":'), raw.replace(b'tools/', b'../')):
             with self.subTest(prefix=bad[:20]), self.assertRaises(ValueError):
-                decode_response(unwrap_json(bad), paths)
+                decode_response(unwrap_json(bad), paths, milestone=True)
 
 
 class DiagnosticTests(unittest.TestCase):
@@ -182,8 +184,11 @@ class ImplementTests(unittest.TestCase):
 
     def test_legacy_fenced_reply_recovers_with_no_calls_and_no_lost_predecessor(self):
         self.plan(predecessor=True)
-        worker = Worker(self.root, [create("first.py", "print('ok')\n"), create("tools/say.py", "print('no')\n"),
-                                    replace("no", "almost"), fenced(replace("almost", "ok"))])
+        legacy = [create("first.py", "print('ok')\n"), create("tools/say.py", "print('no')\n"),
+                  replace("no", "almost"), replace("almost", "ok")]
+        for reply in legacy:
+            del reply["documentation"]
+        worker = Worker(self.root, [*legacy[:-1], fenced(legacy[-1])])
         with patch("hybrid_coder.implement.LIMITS", LEGACY_LIMITS):
             work, old = implement(self.checkout, "main", None, True, lambda: worker)
         self.assertEqual((old["state"], old["tasks_done"]), ("BLOCKED", ["first"]))
@@ -211,6 +216,7 @@ class ImplementTests(unittest.TestCase):
         self.assertEqual(reply.read_bytes(), raw)
         self.assertEqual(result["publication"]["attempts"], 1)
         self.assertEqual(result["final_checks"]["first"]["passed"], 1)
+        self.assertIn("Earlier run", git(self.remote, "show", f"main:{result['notes']}"))
 
     def test_default_retry_preserves_verified_tasks_and_uses_latest_candidate(self):
         self.plan(predecessor=True)

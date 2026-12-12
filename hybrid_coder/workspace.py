@@ -103,7 +103,7 @@ def unwrap_json(raw):
     return raw
 
 
-def decode_response(raw, allowed, create_paths=()):
+def decode_response(raw, allowed, create_paths=(), *, milestone=False):
     if len(raw) > 65536:
         raise ValueError("Worker response exceeds 65536 bytes.")
     try:
@@ -118,7 +118,10 @@ def decode_response(raw, allowed, create_paths=()):
                 raise ValueError(f"Invalid blocker {key}.")
             reply[key].encode()
         return reply
-    if (reply.get("kind") != "edit" or reply.keys() != {"kind", "edits"}
+    fields = {"kind", "edits"}
+    if milestone:
+        fields.update(reply.keys() & {"documentation", "confusion"})
+    if (reply.get("kind") != "edit" or reply.keys() != fields
             or not isinstance(reply["edits"], list) or not reply["edits"]):
         raise ValueError("Expected a nonempty edit list or a blocker.")
     for edit in reply["edits"]:
@@ -132,6 +135,14 @@ def decode_response(raw, allowed, create_paths=()):
             raise ValueError("Invalid edit fields.")
         if edit["path"] not in scope:
             raise ScopeError(f"Edit outside the write allowlist: {edit['path']!r}")
+    if milestone:
+        for field in ("documentation", "confusion"):
+            if field == "confusion" and field not in reply:
+                continue
+            value = reply.get(field)
+            if not isinstance(value, str) or not value.strip() or len(value) > 1200:
+                raise ValueError(f"Include a nonempty top-level {field} string of at most 1200 characters.")
+            value.encode()
     return reply
 
 
@@ -162,7 +173,7 @@ def replace_spans(original, edits):
     return b"".join([*parts, original[cursor:]])
 
 
-def apply_edits(base, base_entries, candidate, edits):
+def apply_edits(base, base_entries, candidate, edits, *, validate=None):
     by_path = {}
     for edit in edits:
         by_path.setdefault(edit["path"], []).append(edit)
@@ -178,6 +189,9 @@ def apply_edits(base, base_entries, candidate, edits):
             if path not in base_entries:
                 raise ValueError(f"Edit requires an existing file: {path}")
             replacements[path] = replace_spans((base / path).read_bytes(), changes)
+    if validate:
+        for path, data in replacements.items():
+            validate(path, data)
     with tempfile.TemporaryDirectory(prefix="candidate-", dir=candidate.parent) as tmp:
         staging = Path(tmp) / "tree"
         shutil.copytree(base, staging)

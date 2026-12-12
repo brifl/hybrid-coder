@@ -10,7 +10,12 @@ from unittest.mock import patch
 from hybrid_coder.live_worker import LiveWorker
 from hybrid_coder.project001 import ROOT
 from hybrid_coder.start import git_credentials, load_env, repo_identity
-from test_m2 import create, endpoint
+from test_m2 import endpoint
+
+
+def create(path, content):
+    return json.dumps({"kind": "edit", "documentation": "Prints the requested greeting.",
+                       "edits": [{"op": "create", "path": path, "content": content}]})
 
 
 def git(root, *args):

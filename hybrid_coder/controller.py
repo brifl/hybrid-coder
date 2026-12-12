@@ -19,6 +19,7 @@ from .workspace import apply_edits, candidate_diff, decode_response, export_base
 class Journal:
     def __init__(self, database, binding):
         self.database = database
+        self.after_save = None
         database.execute("CREATE TABLE IF NOT EXISTS trial (id INTEGER PRIMARY KEY, data TEXT NOT NULL)")
         row = database.execute("SELECT data FROM trial WHERE id = 1").fetchone()
         if row:
@@ -33,6 +34,8 @@ class Journal:
     def save(self):
         with self.database:
             self.database.execute("INSERT OR REPLACE INTO trial VALUES (1, ?)", (json.dumps(self.data),))
+        if self.after_save:
+            self.after_save(self.data)
 
     def block(self, outcome, reason):
         self.data.update(state="BLOCKED", outcome=outcome, reason=reason)

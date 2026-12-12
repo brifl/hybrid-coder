@@ -10,23 +10,39 @@ Run a Python milestone from a Linux or WSL terminal. A local model proposes edit
 | Frontier LLM | [Project setup and document review](docs/frontier-setup.md) for exactly what to write, validate and hand back |
 | Local coder LLM | [Task and response instructions](docs/local-coder.md) included in every plan task and repair |
 
-From the Hybrid Coder checkout, **`./hybrid-coder-start.sh REPO_URL`** launches the current milestone on `main` with push enabled. Repeat the same command to resume or retry an exhausted task while keeping verified work. The default target root is `/mnt/c/src/`. Use `./hybrid-coder-start.sh --check REPO_URL` to validate the remote plan, sandbox and model connection without starting work.
+## Run one milestone
+
+**One-time upgrade for existing WSL installations** — install Ruff with `pipx install ruff==0.14.10`. See [first-time setup](docs/quickstart.md#first-time-only) for prerequisites.
+
+Once the frontier model has committed a new plan, run this from the Hybrid Coder checkout. Replace the URL with your project.
+
+```bash
+./hybrid-coder-start.sh https://github.com/YOUR_ACCOUNT/YOUR_PROJECT.git
+```
+
+The launcher fetches the selected branch (`main` by default), finds `.hybrid/plan.json` and authorizes a fast-forward push for a `mechanical` plan. A `targeted` plan stops for review. Repeat the command to resume or retry an exhausted task. Add `--check` before the URL for a setup check with a short model probe and no task or push.
+
+**Open `.hybrid/state.md` in the target checkout.** The first line of the rendered file says who acts next. It also shows the current task, verified tasks, model calls, check totals and any blocker. The launcher keeps state and [diagnostics](docs/quickstart.md#learn-from-retries) local. After a push, the frontier model can read `docs/implemented/<milestone>.md` on the selected branch.
 
 ## What we want to learn
 
 How much design guidance does a smaller model need to finish real changes with less frontier usage and less supervision? A detailed plan has a cost of its own. We count planning, review, corrections and abandoned attempts when comparing the hybrid workflow with full Codex.
 
-**Building Hybrid Coder itself is a separate job.** Use full Codex with **GPT-6.2 Astra at Extra High** for the system, its tests and its evaluation infrastructure. The first worker is Qwen4-35B-A3B-GGUF, already serving a 64K context on an RTX 4090.
+Codex maintains the framework and its tests. Qwen implements features in target projects. The first worker runs on an RTX 4090 with a 64K context.
 
-## A coding session
+## Who acts next?
 
-1. **Describe the feature.** Agree on visible behavior, constraints and the conditions for stopping. Authorize a bounded run.
-2. **Select a plan or project profile.** For routine work, supply a goal within a saved scope and check profile. For a design-heavy feature, the frontier model can prepare the interfaces, examples and acceptance criteria in one exchange.
-3. **Run locally.** A Python controller gives Qwen one task and the relevant code. It applies scoped edits, runs fixed checks, returns concise failures for repair and advances through approved work. Work survives an editor restart.
-4. **Inspect the result.** The controller sends one notification at a review boundary, blocker or completion. The reviewer gets a commit, diff, verified outcomes and, for deployable work, a preview tied to that commit.
-5. **Decide.** The developer opens the aggregate diff and any preview, resolves product decisions and can request a targeted frontier review.
+| Owner | Action | Handoff |
+| --- | --- | --- |
+| Frontier | Agree on intended behavior with the human. Write the contract, ordered tasks, allowed files and independent checks. | Give the human the launch command and the new milestone ID. |
+| Human | Confirm the project, branch and review policy. Launch once. | Let the controller run until it stops. |
+| Qwen | Implement and repair one task at a time. Describe the actual behavior in each edit response. Flag ambiguity or ask a blocking question. | The controller applies scoped edits and checks the result. |
+| Controller | Collect the passing notes, normalize line endings, lint and format changed Python, then rerun every check on the exact candidate commit. | Publish when authorized or identify the next person and action. |
+| Frontier | Compare the published code, behavior notes and checks with the design. Resolve gaps, update the roadmap and prepare the next plan. | Ask the human only for product choices or launch authorization. |
 
-For a routine local job, the design targets one start, zero per-file confirmations and zero automatic frontier calls. The first experiment measures how much extra guidance helps Qwen.
+The human starts the next planning conversation. The controller makes no automatic frontier calls and asks for no per-file approvals.
+
+**Test the whole loop on your workstation** with `./bin/hybrid-coder smoke` from this checkout. It asks your configured model to implement the [two-task example](examples/python-milestone/.hybrid/plan.json), checks the actual release, pushes to a temporary local Git remote and repeats the launch to verify reuse. It leaves your project and GitHub untouched. [See what to inspect](docs/quickstart.md#try-a-real-coding-run).
 
 ## Reference
 

@@ -1,6 +1,6 @@
 # Run a committed plan
 
-Install the launcher from the Hybrid Coder checkout on Linux or WSL2. You need Python 3.11+, Git, Bubblewrap, and `prlimit`.
+Install the launcher from the Hybrid Coder checkout on Linux or WSL2. You need Python 3.11+, Git, Bubblewrap, `prlimit` and Ruff 0.14.10 (`pipx install ruff==0.14.10`).
 
 The [human quickstart](quickstart.md) uses `hybrid-coder-start.sh REPO_URL` to install or update the tool, update the target checkout, and launch using `.env` defaults. Give the [frontier setup guide](frontier-setup.md) to the LLM preparing the project. The commands below are for direct control and do not load the launcher's `.env`.
 
@@ -40,13 +40,28 @@ The command fetches `origin`, pins the remote commit, and works on private snaps
 
 The command prints the run directory and the candidate commit. Inspect `candidate.diff` and `record.sqlite3` there, or run `git --git-dir /path/to/run/../objects.git show COMMIT`. Targeted review, failed checks, and a moved remote branch leave the candidate available locally. To resume, repeat the command. Use `--milestone ID` to select a specific saved run or the new milestone on the current remote revision. Use a fresh milestone ID for a changed plan. Completed replies, checks, commits, and confirmed pushes are reused. A generation interrupted before its reply was saved is recorded as uncertain.
 
+## Documentation and release checks
+
+The plan schema stays at version 1. Every new worker edit must include a nonempty `documentation` string of at most 1,200 characters. Qwen can flag a nonblocking ambiguity with `confusion` or stop with a specific question. The [worker guide](local-coder.md) supplies examples. A missing note costs a formatting retry. Only the passing response for each task contributes prose to the milestone document. No separate documentation call is needed.
+
+1. The controller checks each proposed edit for Python problems. A failed lint check returns a concise repair hint against the unchanged source. During task checks the worker's original candidate stays intact, so a repair can match earlier edits exactly.
+2. After all tasks pass, [the release step](../hybrid_coder/release.py) copies the verified task snapshot and processes only files changed within the approved scope. [The quality script](../hybrid_coder/quality.py) normalizes CRLF and CR to LF and adds a missing final newline to known nonempty text files. It leaves binary and unknown file types alone.
+3. For Python and stub files it applies Ruff's safe fixes, formats at 100 columns for Python 3.11 and checks the result. Ruff gets source on standard input with isolated settings. The target cannot supply formatter commands or configuration. The controller writes `docs/implemented/<milestone>.md` with the base revision, files edited, passing notes and task check counts. Earlier verified tasks recovered from a pre-documentation run are labeled explicitly.
+4. The controller builds one commit, exports that exact tree, updates `candidate.diff` and reruns every declared milestone check. A quality failure, failed release case, targeted review or changed remote stops automatic publication. A launch with `--push` and mechanical review confirms the remote SHA before reporting success.
+
+## Local handoff and diagnostics
+
+The durable journal drives both the status command and an atomically replaced `.hybrid/state.md` in the target checkout. It identifies the next owner, current task, checks, blocker and candidate or published commit. The latest launch owns the file. For another branch or older run use `hybrid-coder status --branch BRANCH --milestone ID`. Workstation files are excluded from Git. Reserve both local paths, including on older projects.
+
+The controller appends events to `.hybrid/diagnostics.jsonl` once there is a recognized target. A setup-only probe and errors before a checkout can be identified appear in the terminal. Events include rejected proposals, cutoffs, accepted fences, automatic lint fixes, failed cases, repeated failures, blockers, confusion, recoveries and publication errors. A later pass leaves earlier events intact. Attempt records carry the task, attempt number, prompt hash and size. Compare the guide hash to separate changes to the shared instructions. The log omits raw prompts, replies, case inputs and output streams. Review free text before sharing. See the [operator guide](quickstart.md#learn-from-retries) for a local summary.
+
 ## Repair budgets and recovery
 
 Plan tasks allow 16,384 output tokens per call. Each ten-minute round allows three implementation attempts and up to two extra calls for formatting errors, at most five calls in total. Truncated completions and malformed responses use the formatting allowance. An edit that fails to apply counts as an implementation attempt. An out-of-scope edit stops the run immediately. The frozen evaluation budgets are unchanged.
 
 For Qwen repairs and all remaining calls after an output cutoff, the controller requests a JSON object with `chat_template_kwargs.enable_thinking` set to `false`. This leaves the output budget available for edits on servers that honor the request. If such a request returns HTTP 400 or 422, the controller records the failed call and uses standard settings for the rest of that run within the same retry budget. Other models and the M2 evaluation keep their normal requests. A truncated answer is never applied, even if part of it looks like a complete edit.
 
-The controller accepts a single JSON object, either bare or inside one complete Markdown fence labeled `json` or left unlabeled. The original 65,536-byte limit, schema, paths, unique anchors and all checks still apply. Any surrounding explanation or second block causes rejection. A formatting error leaves the current source and latest check failure available for repair.
+The controller accepts a single JSON object, either bare or inside one complete Markdown fence labeled `json` or left unlabeled. The 65,536-byte limit, scoped paths, unique anchors and all checks still apply. Any surrounding explanation or second block causes rejection. A formatting error leaves the current source and latest check failure available for repair.
 
 Repeat the [one-URL launch](quickstart.md) or your original `hybrid-coder implement` command to retry an exhausted task. Both enable `--retry-blocked` by default. Each launch can reopen one saved budget block. If the new round exhausts its budget, the controller stops again. Use `--no-retry-blocked` to keep an exhausted task stopped or `status` to inspect progress without launching.
 

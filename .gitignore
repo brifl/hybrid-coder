@@ -1,3 +1,7 @@
+# Local Hybrid Coder progress
+/.hybrid/state.md
+/.hybrid/diagnostics.jsonl
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]

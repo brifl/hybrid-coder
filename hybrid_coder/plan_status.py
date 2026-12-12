@@ -8,6 +8,7 @@ from .controller import artifact
 from .live_worker import access_hint, truncated
 from .plan_feedback import failure_pattern
 from .plan_recovery import retryable
+from .progress import handoff
 
 
 def red(message, stream):
@@ -68,7 +69,8 @@ def summarize(root, row, *, terminal=None):
         state = "FINAL_CHECKS_PENDING"
     command = f"hybrid-coder implement --branch {shlex.quote(branch)} --milestone {shlex.quote(milestone)}"
     resume = command + (" --push" if row.get("push_requested") else "")
-    lines = [f"{state} · {milestone} · {branch}"]
+    owner, action = handoff(row)
+    lines = [f"{state} · {milestone} · {branch}", f"Next up · {owner} · {action}"]
     reason = row.get("reason") or {
         "REMOTE_MOVED": "The remote branch changed. Publication stopped to preserve the candidate.",
         "PUSH_BLOCKED": "Git did not confirm publication of the verified commit.",
@@ -97,6 +99,9 @@ def summarize(root, row, *, terminal=None):
         lines.append(f"Last observed remote head: `{remote}`")
     if commit := row.get("commit"):
         lines.append(f"Candidate commit: `{commit}`")
+    if quality := row.get("quality"):
+        lines.append(f"Ruff {quality['ruff']} · formatted {len(quality['formatted'])} changed files")
+        lines.append(f"Implementation notes: `{row['notes']}`")
     lines.extend(("", f"Verified tasks: {len(done)}/{len(tasks)} · Model calls: {row['submissions']} · Push attempts: {pushes}"))
     for task in tasks:
         entries = [attempt for attempt in attempts if attempt["task"] == task]

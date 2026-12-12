@@ -4,7 +4,7 @@
 
 **Question.** Given the same concrete requirements and source, does targeted guidance help a local model deliver a correct patch in fewer attempts?
 
-The project tests a small, real change to the public [coding-agent-orchestration runner](https://github.com/brifl/coding-agent-orchestration/blob/1a68f8fcaaf5a322a899e43cf3d85f4690a2a455/.codex/skills/vibe-run/scripts/vibe_run.py#L150-L193). Use a disposable export. This exercise neither updates the upstream repository nor gives the worker control of Hybrid Coder. Full Codex with GPT-6.2 Astra at Extra High builds the harness. Qwen4-35B-A3B is the first model being measured.
+The project tests a small, real change to the public [coding-agent-orchestration runner](https://github.com/brifl/coding-agent-orchestration/blob/1a68f8fcaaf5a322a899e43cf3d85f4690a2a455/.codex/skills/vibe-run/scripts/vibe_run.py#L150-L193). Use a disposable export. This exercise neither updates the upstream repository nor gives the worker control of Hybrid Coder. Codex builds the harness. Qwen4-35B-A3B is the first model being measured.
 
 ## Why this task
 

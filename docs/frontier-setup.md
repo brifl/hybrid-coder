@@ -4,6 +4,14 @@
 
 You can do the document review from this file and the target files alone. If you cannot run commands in the human's WSL environment, label the workstation and remote checks **unverified**. Never request the contents of `.env`, tokens, provider replies or private run databases.
 
+## Pick up a completed milestone
+
+Read the latest commit and the milestone ID in the selected branch's `.hybrid/plan.json`. Look for `docs/implemented/<milestone>.md` in that revision. If it exists, **review the implementation before proposing another launch**. Check its code and acceptance cases against the intended contract. The note contains Qwen's account of the behavior and task check counts. Later tasks may have changed an earlier task's behavior. The final tree and independent receipts decide what passed.
+
+Older runs have no generated notes. Check Git history for an implementation commit even if a roadmap still says “ready for local coder.” If you have local access, read `.hybrid/state.md` and `hybrid-coder status --branch main` for that branch. GitHub cannot see local work in progress. A missing note alone cannot tell you whether a run is active.
+
+Update human-facing milestone status when preparing the next plan. Link to the implementation notes, reconcile discrepancies with the intended design, preserve regression checks and assign a fresh ID. For a blocker, resolve the smallest missing design decision. For repeated retries, use case IDs and reviewed diagnostic excerpts to decide whether the fix belongs in the project contract or the shared worker instructions.
+
 ## 1. Find what the coder will actually see
 
 1. Read the target's `AGENTS.md`, README, requested milestone, `.hybrid/plan.json`, every file in `design_docs` and every check fixture. Compare them with the human's latest decisions. Preserve unrelated edits.
@@ -28,6 +36,8 @@ Use [the working two-task example](../examples/python-milestone/.hybrid/plan.jso
 | `review` | Use `targeted` for a review stop. Use `mechanical` only when the human approves automatic publication after verification. Preserve the agreed policy. |
 
 Use unique IDs of 1–64 characters starting with a letter or digit, then letters, digits, `-` or `_`. Use repository-relative paths with forward slashes. Include happy paths, boundary cases and invalid inputs. Independently derive expectations from the contract. Never weaken a check to match a candidate.
+
+**Documentation is automatic for every new task.** Write intended behavior in the design docs. Qwen supplies the actual behavior with its edit, and the controller builds the milestone note. Reserve `docs/implemented/` for the controller. For new projects copy the two [ignore rules](../examples/python-milestone/.gitignore) into the target's existing `.gitignore`. Keep `.hybrid/plan.json` and `.hybrid/checks/` tracked. Never add state or diagnostics to model context.
 
 Each case runs in a separate network-disabled sandbox with a read-only project, a temporary writable `/tmp` and hidden `.hybrid`. A case cannot rely on state from a previous case. Only the Python CLI profile is available. For behavior it cannot measure, explain the gap and arrange review. Each task gets three implementation attempts and up to two extra formatting retries within ten minutes.
 
@@ -59,7 +69,7 @@ For a new installation follow [the human quickstart](quickstart.md). Use Python 
 ./hybrid-coder-start.sh --check "$repo"
 ```
 
-Require exit 0, `Plan OK` with the intended milestone and SHA, `Sandbox OK`, successful model discovery and chat, and `Setup check passed`. Compare the SHA with `git -C "$target" rev-parse HEAD` for a committed revision. The check fetches into temporary storage and sends only a tiny chat probe. It cannot prove push permission, task correctness or application behavior.
+Require exit 0, `Plan OK` with the intended milestone and SHA, `Ruff OK`, `Sandbox OK`, successful model discovery and chat, and `Setup check passed`. Compare the SHA with `git -C "$target" rev-parse HEAD` for a committed revision. The check fetches into temporary storage and sends only a tiny chat probe. It cannot prove push permission, task correctness or application behavior.
 
 ## 4. Resolve blockers and hand back control
 

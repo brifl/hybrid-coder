@@ -41,6 +41,10 @@ class Plan:
     def write_paths(self):
         return sorted({path for task in self.tasks for path in task.write_paths})
 
+    @property
+    def notes_path(self):
+        return f"docs/implemented/{self.milestone}.md"
+
 
 def identifier(value):
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", value):
@@ -176,6 +180,11 @@ def _load_plan(base):
         tasks.append(Task(key, text(item["objective"]), context, paths, task_checks))
     plan = Plan(identifier(raw["milestone"]), design, acceptance, tuple(tasks), checks, raw["review"])
     paths = set(plan.write_paths)
+    notes = base / plan.notes_path
+    if (any(p.casefold() == "docs/implemented" or p.casefold().startswith("docs/implemented/") for p in paths) or
+            any(parent.is_file() or parent.relative_to(base).as_posix() in paths
+                for parent in (notes.parent, notes.parent.parent))):
+        raise ValueError(f"Reserve {plan.notes_path} for the controller. Use a fresh milestone ID.")
     for path in paths:
         if (base / path).is_dir() or any(parent.as_posix() in paths or (base / parent).is_file()
                                          for parent in PurePosixPath(path).parents):
@@ -290,10 +299,15 @@ def run_checks(journal, plan, target, digest, groups, results, deadline):
                 if location := source_location(stderr, allowed):
                     failure["location"] = location
                 failures.append(failure)
+                # Preserve earlier failures if a later case times out or the process stops.
+                # These observations cannot count as completed check receipts.
+                journal.data["incomplete_failures"] = failures
+                journal.save()
         check_snapshot(target, digest)
         count = len(profile["cases"])
         results[group] = {"status": "failed" if failures else "passed", "passed": count - len(failures),
                           "ran": count, "failures": failures, "candidate_sha256": digest}
         journal.data.pop("current_check", None)
+        journal.data.pop("incomplete_failures", None)
         journal.save()
     return True

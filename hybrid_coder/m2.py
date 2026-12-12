@@ -11,10 +11,11 @@ import sys
 import time
 
 from .controller import Journal, artifact
-from .live_worker import LiveWorker, completion, truncated
+from .live_worker import LiveWorker, WorkerError, completion, truncated
 from .m2_profiles import CSV, CSV_VERIFIER, VIBE, expected_baseline, verify, worker_prompt
 from .plan_feedback import check_score, failure_pattern
 from .project001 import PROJECT, ROOT, VERIFIER, load_manifest, sha
+from .quality import QualityError, clean_text
 from .workspace import ScopeError, apply_edits, candidate_diff, decode_response, export_base, snapshot, tree_hash, unwrap_json
 
 
@@ -76,7 +77,7 @@ def reject(journal, attempt, cause, detail):
     journal.save()
 
 
-def apply_reply(journal, attempt, directory, root, approved, allow_create, *, allow_fence=False):
+def apply_reply(journal, attempt, directory, root, approved, allow_create, *, milestone_mode=False):
     response = directory / "reply.json"
     if not response.is_file():
         attempt.update(status="request_uncertain", ended_at=time.time())
@@ -101,19 +102,23 @@ def apply_reply(journal, attempt, directory, root, approved, allow_create, *, al
         journal.block(result["status"], result["detail"])
         return
     if result["status"] == "invalid_reply":
-        if allow_fence and truncated(attempt):
+        if milestone_mode and truncated(attempt):
             print("Output token limit reached. No edit applied.", flush=True)
         reject(journal, attempt, "invalid completion", result["detail"])
         return
     source = root / attempt["source"]
     entries = check_snapshot(source, attempt["source_sha256"])
-    if allow_fence:
+    if milestone_mode:
         unwrapped = unwrap_json(proposal)
         if unwrapped != proposal:
             attempt["json_fence"] = True
             proposal = unwrapped
+    # Revalidate a pre-documentation receipt using its original response schema.
+    # Newly generated plan replies always need a behavior note.
+    legacy = any(r.get("reused_reply") == attempt["number"] for r in journal.data.get("recoveries", []))
     try:
-        reply = decode_response(proposal, approved, approved if allow_create else ())
+        reply = decode_response(proposal, approved, approved if allow_create else (),
+                                milestone=milestone_mode and not legacy)
     except ScopeError:
         attempt.update(status="out_of_scope", ended_at=time.time())
         journal.block("out_of_scope", "Worker requested a path outside the task scope.")
@@ -121,7 +126,7 @@ def apply_reply(journal, attempt, directory, root, approved, allow_create, *, al
     except ValueError as exc:
         detail = str(exc)
         error = exc.__cause__
-        if allow_fence and isinstance(error, json.JSONDecodeError):
+        if milestone_mode and isinstance(error, json.JSONDecodeError):
             detail += f" {error.msg} at line {error.lineno}, column {error.colno}."
         reject(journal, attempt, "invalid edit response", detail)
         return
@@ -129,8 +134,24 @@ def apply_reply(journal, attempt, directory, root, approved, allow_create, *, al
         attempt.update(status="worker_blocked", ended_at=time.time(), blocker=reply)
         journal.block("worker_blocked", "Worker returned a blocker. See the local reply for its question.")
         return
+    if milestone_mode and not legacy:
+        attempt["documentation"] = reply["documentation"]
+        if "confusion" in reply:
+            attempt["confusion"] = reply["confusion"]
+    if milestone_mode:
+        attempt["files"] = sorted({edit["path"] for edit in reply["edits"]})
+
+    def validate(path, data):
+        clean_text(path, data, fixes=attempt.setdefault("safe_fixes", {}))
+
     try:
-        digest = apply_edits(source, entries, directory / "candidate", reply["edits"])
+        digest = apply_edits(source, entries, directory / "candidate", reply["edits"],
+                             validate=validate if milestone_mode else None)
+    except QualityError as exc:
+        reject(journal, attempt, "quality", str(exc))
+        return
+    except WorkerError:
+        raise
     except ValueError as exc:
         reject(journal, attempt, "edit application", str(exc))
         return
@@ -177,6 +198,7 @@ def repair_feedback(attempts, diagnostics, remaining):
     if last["status"] == "rejected":
         # A rejected proposal did not change the candidate. Keep the failing
         # check visible even after a formatting or anchor error.
+        feedback = {**feedback, "rejection": last["feedback"]["case"]}
         if failure:
             feedback = {**feedback, "observed": (feedback["observed"] + "\nLast proposal rejected. "
                                                 + last["feedback"]["observed"] + " Return one JSON object.")}
@@ -247,6 +269,7 @@ def advance_tasks(journal, root, tasks, worker, seed, limits, lease, prompt_for,
                 artifact(directory / "prompt.txt", prompt.encode())
                 last = {"number": number, "task": task.id, "status": "reserved", "started_at": time.time(),
                         "source": str(source.relative_to(root)), "source_sha256": digest, "prompt_sha256": sha(prompt.encode()),
+                        "prompt_bytes": len(prompt.encode()),
                         **options}
                 record["attempts"].append(last)
                 for_task.append(last)
@@ -260,7 +283,7 @@ def advance_tasks(journal, root, tasks, worker, seed, limits, lease, prompt_for,
             directory = root / f"attempt-{last['number']:02d}"
             if last["status"] == "reserved":
                 apply_reply(journal, last, directory, root, task.write_paths, allow_create,
-                            allow_fence=formatting is not None)
+                            milestone_mode=formatting is not None)
                 if record["state"] == "BLOCKED":
                     return
             if last["status"] == "rejected":

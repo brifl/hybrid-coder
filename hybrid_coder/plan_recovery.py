@@ -19,6 +19,8 @@ LEGACY_CONTROLLER = "355820fe7d6c03192c101512b1464535b213a62895d22d5cf9c36116c3f
 OPT_IN_CONTROLLER = "293a1ecd728982dcf4fde8f9a3cac6c769f5a7b08135019ae7f3e04350dbf140"
 AUTO_RETRY_CONTROLLER = "b532510bf7c1a6c6b3a2271afba6c2aa6b3766b876374ee5c3d8cd265fb69b32"
 DIRECT_JSON_CONTROLLER = "d92433da153674e13aa00404f6800c92e08611db9dd3f5c0aa1c1cc1c9f1876b"
+INTERFACE_CONTROLLER = "3613bc7afaf5d84b936aacba5c607d3479c4736ce4752887bbe528c13ef2ecdc"
+PRE_NOTES_GUIDE = "cf7d799a61f9d8d685c7b6e86c7a5af4186cf154834c9940080195ade3625f0d"
 LEGACY_LIMITS = {"candidate_submissions": 3, "elapsed_seconds": 600, "automatic_frontier_requests": 0}
 
 
@@ -64,8 +66,12 @@ def recover(database, binding, previous, root, plan):
     if upgraded:
         digest = sha(json.dumps(old["controller"], sort_keys=True).encode())
         allowed = {LEGACY_CONTROLLER: LEGACY_LIMITS, OPT_IN_CONTROLLER: binding["limits"],
-                   AUTO_RETRY_CONTROLLER: binding["limits"], DIRECT_JSON_CONTROLLER: binding["limits"]}
-        if digest not in allowed or old != {**binding, "controller": old["controller"], "limits": allowed[digest]}:
+                   AUTO_RETRY_CONTROLLER: binding["limits"], DIRECT_JSON_CONTROLLER: binding["limits"],
+                   INTERFACE_CONTROLLER: binding["limits"]}
+        expected = {**binding, "controller": old["controller"], "limits": allowed.get(digest)}
+        if old["response_sha256"] == PRE_NOTES_GUIDE:
+            expected["response_sha256"] = PRE_NOTES_GUIDE
+        if digest not in allowed or old != expected:
             raise ValueError("Pinned inputs or controller changed. Cannot retry this saved task.")
 
     journal = Journal(database, old)

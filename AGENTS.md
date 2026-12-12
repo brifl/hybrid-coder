@@ -2,7 +2,7 @@
 
 ## Who builds what
 
-Use **full Codex with GPT-6.2 Astra and Extra High reasoning effort** to implement and maintain Hybrid Coder itself. This includes the controller, model adapters, templates, verifier, evaluation harness, deployment tools and system tests. Select that profile in the Codex client. This document cannot change the active model. If that setup is unavailable, report the mismatch to the developer and preserve the agreed builder choice.
+Use Codex to implement and maintain Hybrid Coder itself. This includes the controller, model adapters, templates, verifier, evaluation harness, deployment tools and system tests.
 
 The local worker under evaluation may edit only the designated files in a disposable target export. It has no authority to modify this repository, the live runner, the evaluator, the test budget or its own permissions. A target containing orchestration code is still an isolated fixture.
 
