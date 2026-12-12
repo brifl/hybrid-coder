@@ -17,6 +17,15 @@ class WorkerError(ValueError):
     pass
 
 
+OUTPUT_LIMIT = "Completion hit the output token limit."
+
+
+def truncated(attempt):
+    # Includes receipts saved before finish_reason was recorded.
+    transport = attempt.get("transport", {})
+    return transport.get("finish_reason") == "length" or transport.get("detail") == OUTPUT_LIMIT
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
@@ -91,16 +100,17 @@ def completion(receipt):
     try:
         body = json.loads(receipt["body"])
         choice, = body["choices"]
-        text = choice["message"]["content"]
-        if not isinstance(text, str):
-            raise ValueError
         finish = choice.get("finish_reason")
+        text = choice["message"].get("content")
         usage = body.get("usage") or {}
         counts = {key: usage[key] for key in ("prompt_tokens", "completion_tokens") if type(usage.get(key)) is int}
+        if finish == "length":
+            return {"status": "invalid_reply", "finish_reason": finish, "detail": OUTPUT_LIMIT,
+                    "empty_content": not (isinstance(text, str) and text.strip()), **counts}, None
+        if not isinstance(text, str):
+            raise ValueError
     except (KeyError, TypeError, AttributeError, ValueError, RecursionError):
         return {"status": "invalid_reply", "detail": "Provider returned an invalid completion envelope."}, None
-    if finish == "length":
-        return {"status": "invalid_reply", "detail": "Completion hit the output token limit.", **counts}, None
     return {"status": "received", **counts}, text.encode("utf-8", errors="replace")
 
 
@@ -127,16 +137,18 @@ class LiveWorker:
                          "max_tokens": max_tokens, "temperature": 0.2, "seed_sent": not no_seed,
                          "origin_digest": hashlib.sha256(config["base"].encode()).hexdigest()}
 
-    def payload(self, prompt, seed, max_tokens):
+    def payload(self, prompt, seed, max_tokens, *, direct_json=False):
         payload = {"model": self.identity["model"], "messages": [{"role": "user", "content": prompt}],
                    "max_tokens": max_tokens, "temperature": self.identity["temperature"], "stream": False}
         if self.identity["seed_sent"] and seed is not None:
             payload["seed"] = seed
+        if direct_json:
+            payload.update(chat_template_kwargs={"enable_thinking": False}, response_format={"type": "json_object"})
         return payload
 
-    def generate(self, prompt, seed, output, timeout, lease, max_tokens=None):
-        dispatch = {"config": self.config, "payload": self.payload(prompt, seed, max_tokens or self.identity["max_tokens"]),
-                    "timeout": timeout}
+    def generate(self, prompt, seed, output, timeout, lease, max_tokens=None, *, direct_json=False):
+        payload = self.payload(prompt, seed, max_tokens or self.identity["max_tokens"], direct_json=direct_json)
+        dispatch = {"config": self.config, "payload": payload, "timeout": timeout}
         leases = {lease}
         if hasattr(self, "endpoint_lease"):
             leases.add(self.endpoint_lease)

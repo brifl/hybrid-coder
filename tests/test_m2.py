@@ -17,7 +17,7 @@ from hybrid_coder.sandbox import run_isolated
 
 
 @contextlib.contextmanager
-def endpoint(replies, delay=0, *, authorize=None):
+def endpoint(replies, delay=0, *, authorize=None, model="qwen-test-fixture"):
     posts = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -41,7 +41,7 @@ def endpoint(replies, delay=0, *, authorize=None):
 
         def do_GET(self):
             if self.allowed():
-                self.send_json({"data": [{"id": "qwen-test-fixture"}]})
+                self.send_json({"data": [{"id": model}]})
 
         def do_POST(self):
             if not self.allowed():
@@ -50,6 +50,13 @@ def endpoint(replies, delay=0, *, authorize=None):
             posts.append(payload)
             text = replies[len(posts) - 1]
             time.sleep(delay)
+            if isinstance(text, int):
+                self.send_response(text)
+                self.end_headers()
+                return
+            if isinstance(text, dict):
+                self.send_json(text)
+                return
             self.send_json({"choices": [{"message": {"content": text}, "finish_reason": "stop"}],
                             "usage": {"prompt_tokens": 23, "completion_tokens": 19}})
 
@@ -129,6 +136,8 @@ class TransportTests(unittest.TestCase):
                 probe(worker, Path(tmp), lease.fileno())
             self.assertEqual(len(posts), 1)
             self.assertEqual(posts[0]["max_tokens"], 64)
+            self.assertNotIn("chat_template_kwargs", posts[0])
+            self.assertNotIn("response_format", posts[0])
 
     def test_resuming_a_timed_out_job_never_repeats_its_call(self):
         with endpoint(["delayed"], delay=0.7) as (worker, posts, _), tempfile.TemporaryDirectory() as tmp:

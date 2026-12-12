@@ -30,3 +30,11 @@ git --git-dir "$proof/test-remote.git" show --stat refs/heads/main
 ## Offline controls
 
 All 19 controller tests passed with the pinned Project 001 source. The plan integration tests covered a final check failure, targeted review, a branch rewind between the final fetch and the push, recovery after a durable model reply, and recovery after a push whose acknowledgment was lost. The M1 demo also passed, including its interrupted-check resume.
+
+## Recovery after output truncation
+
+**Scripted setup.** A separate disposable catalog project used eight scripted responses under controller `fc3a00b`. Three tasks were complete. The fourth produced HTML that passed 2/3 cases, followed by two simulated output cutoffs. The old diagnostic contained only the end of a long HTML string. The scripted responses were test inputs supplied by Codex.
+
+**Live Qwen repair.** On upgrade the controller rechecked only the failing case to recover the assertion. It requested JSON with thinking off. Qwen added the missing accessible label in one call (48 output tokens), then implemented the export CLI in one call (41 output tokens). Both edits passed on their first live submission. No one edited the candidate between those calls. The first eight receipts were unchanged.
+
+The final commit `8be091a3b9ec17bd14f20226e5b22e689168f78b` passed 7/7 cases in the sandbox. The local test remote received one push. Repeating the launch returned the identical saved record. The WSL test directory is `$HOME/hybrid-coder-evaluations/bounded-qwen-repair-5phzyyse`. Only the two live calls measure model performance in this rehearsal.

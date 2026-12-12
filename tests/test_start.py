@@ -239,6 +239,58 @@ class StartTests(unittest.TestCase):
             self.assertEqual(self.launch().returncode, 0)
             self.assertEqual([post["max_tokens"] for post in posts], [16384] * 7)
 
+    def test_truncation_switches_to_direct_json_and_never_applies_partial_content(self):
+        correct = create("hello.py", "print('hello')\n")
+
+        def cutoff(content):
+            return {"choices": [{"message": {"content": content, "reasoning_content": "private trace"},
+                                 "finish_reason": "length"}], "usage": {"completion_tokens": 16384}}
+
+        with endpoint([cutoff(None), cutoff(correct), cutoff(""), correct]) as (_, posts, port):
+            self.configure(port)
+            blocked = self.launch()
+            self.assertEqual(blocked.returncode, 1)
+            self.assertIn("Output retry budget exhausted", blocked.stdout)
+            self.assertIn("16,384 output tokens · no edit text", blocked.stdout)
+            self.assertNotIn("Checking cli", blocked.stdout)
+            self.assertNotIn("chat_template_kwargs", posts[0])
+            self.assertNotIn("response_format", posts[0])
+            self.assertEqual(self.launch().returncode, 0)
+            self.assertEqual(len(posts), 4)
+            for post in posts[1:]:
+                self.assertEqual(post["chat_template_kwargs"], {"enable_thinking": False})
+                self.assertEqual(post["response_format"], {"type": "json_object"})
+                self.assertIn("Return the JSON edit directly", post["messages"][0]["content"])
+            self.assertNotIn("private trace", blocked.stdout + blocked.stderr + str(posts))
+
+    def test_unsupported_qwen_options_use_one_recorded_retry(self):
+        with endpoint(["invalid", 422, create("hello.py", "print('hello')\n")]) as (_, posts, port):
+            self.configure(port)
+            result = self.launch()
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("HTTP 422", result.stdout)
+            self.assertIn("Model calls: 3", result.stdout)
+            self.assertIn("chat_template_kwargs", posts[1])
+            self.assertNotIn("chat_template_kwargs", posts[2])
+            self.assertNotIn("response_format", posts[2])
+
+    def test_qwen_options_do_not_retry_denied_requests(self):
+        with endpoint(["invalid", 403]) as (_, posts, port):
+            self.configure(port)
+            result = self.launch()
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("HTTP 403", result.stdout)
+            self.assertEqual(self.launch().returncode, 1)
+            self.assertEqual(len(posts), 2)
+
+    def test_other_models_keep_standard_requests_on_repair(self):
+        with endpoint(["invalid", create("hello.py", "print('hello')\n")], model="other") as (_, posts, port):
+            self.configure(port)
+            self.assertEqual(self.launch().returncode, 0)
+            self.assertEqual(len(posts), 2)
+            self.assertNotIn("response_format", posts[1])
+            self.assertNotIn("chat_template_kwargs", posts[1])
+
     def test_clone_update_next_milestone_and_repeat_from_one_argument(self):
         with endpoint([create("hello.py", "print('hello')\n"), create("bye.py", "print('bye')\n")]) as (_, posts, port):
             self.configure(port)

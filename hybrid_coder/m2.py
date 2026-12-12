@@ -11,7 +11,7 @@ import sys
 import time
 
 from .controller import Journal, artifact
-from .live_worker import completion
+from .live_worker import LiveWorker, completion, truncated
 from .m2_profiles import CSV, CSV_VERIFIER, VIBE, expected_baseline, verify, worker_prompt
 from .project001 import PROJECT, ROOT, VERIFIER, load_manifest, sha
 from .workspace import ScopeError, apply_edits, candidate_diff, decode_response, export_base, snapshot, tree_hash, unwrap_json
@@ -84,11 +84,21 @@ def apply_reply(journal, attempt, directory, root, approved, allow_create, *, al
     result, proposal = completion(json.loads(raw))
     attempt.update(reply_sha256=sha(raw), transport=result)
     journal.save()
+    if (attempt.get("direct_json") and result["status"] == "access_error"
+            and result["detail"] in ("/chat/completions returned HTTP 400.", "/chat/completions returned HTTP 422.")):
+        # The provider may reject optional Qwen controls. Record this call
+        # before falling back within the existing retry budget.
+        attempt["options_rejected"] = True
+        reject(journal, attempt, "invalid completion", result["detail"])
+        print("Server rejected the JSON request. Using standard model settings for this run.", flush=True)
+        return
     if result["status"] in ("timeout", "access_error", "request_uncertain"):
         attempt.update(status=result["status"], ended_at=time.time())
         journal.block(result["status"], result["detail"])
         return
     if result["status"] == "invalid_reply":
+        if allow_fence and truncated(attempt):
+            print("Output token limit reached. No edit applied.", flush=True)
         reject(journal, attempt, "invalid completion", result["detail"])
         return
     source = root / attempt["source"]
@@ -151,17 +161,34 @@ def format_failure(attempt):
             and attempt["feedback"]["case"] in ("invalid completion", "invalid edit response"))
 
 
-def repair_feedback(attempts):
+def repair_feedback(attempts, diagnostics):
     last = attempts[-1]
-    feedback = last["feedback"]
+    failure = next((a for a in reversed(attempts) if a["status"] == "failed"), None)
+    if failure:
+        feedback = diagnostics.get(str(failure["number"]), failure["feedback"])
+    else:
+        feedback = last["feedback"]
     if last["status"] == "rejected":
         # A rejected proposal did not change the candidate. Keep the failing
         # check visible even after a formatting or anchor error.
-        failure = next((a["feedback"] for a in reversed(attempts) if a["status"] == "failed"), None)
         if failure:
-            return {**failure, "observed": (failure["observed"] + "\nLast proposal rejected. "
-                                             + feedback["observed"] + " Return one JSON object.")}
+            feedback = {**feedback, "observed": (feedback["observed"] + "\nLast proposal rejected. "
+                                                + last["feedback"]["observed"] + " Return one JSON object.")}
+        if truncated(last):
+            feedback = {**feedback, "observed": feedback["observed"] + (
+                "\nReturn the JSON edit directly. For existing files use short unique before/after edits. "
+                "Keep working code intact. For absent files give a concise complete implementation.")}
     return feedback
+
+
+def generation_options(worker, attempts, repairing):
+    if not isinstance(worker, LiveWorker) or "qwen" not in worker.identity["model"].lower():
+        return {}
+    if any(a.get("options_rejected") for a in attempts):
+        return {}
+    if repairing or any(truncated(a) for a in attempts):
+        return {"direct_json": True}
+    return {}
 
 
 def advance_tasks(journal, root, tasks, worker, seed, limits, lease, prompt_for, checks_for, *,
@@ -183,7 +210,8 @@ def advance_tasks(journal, root, tasks, worker, seed, limits, lease, prompt_for,
                 current = [a for a in for_task if not recovery or a["number"] >= recovery["first_attempt"]]
                 malformed = sum(map(format_failure, current)) if formatting is not None else 0
                 if formatting is not None and malformed > formatting:
-                    journal.block("rejected", "Formatting retry budget exhausted.")
+                    reason = "Output retry budget exhausted." if truncated(last) else "Formatting retry budget exhausted."
+                    journal.block("rejected", reason)
                     return
                 if len(current) - malformed >= maximum:
                     journal.block(last["status"], "Submission budget exhausted.")
@@ -196,7 +224,7 @@ def advance_tasks(journal, root, tasks, worker, seed, limits, lease, prompt_for,
                 check_snapshot(source, digest)
                 feedback = last["feedback"] if last else initial_feedback
                 if last and formatting is not None:
-                    feedback = repair_feedback(for_task)
+                    feedback = repair_feedback(for_task, record.get("repair_diagnostics", {}))
                 prompt = prompt_for(task, source, feedback)
                 if len(prompt.encode()) > 56_000:
                     journal.block("input_limit", "Prompt exceeded the local input size limit.")
@@ -204,17 +232,20 @@ def advance_tasks(journal, root, tasks, worker, seed, limits, lease, prompt_for,
                 number = len(record["attempts"]) + 1
                 directory = root / f"attempt-{number:02d}"
                 active_worker = worker()
+                options = generation_options(active_worker, record["attempts"], bool(last)) if formatting is not None else {}
                 directory.mkdir(mode=0o700, exist_ok=True)
                 artifact(directory / "prompt.txt", prompt.encode())
                 last = {"number": number, "task": task.id, "status": "reserved", "started_at": time.time(),
-                        "source": str(source.relative_to(root)), "source_sha256": digest, "prompt_sha256": sha(prompt.encode())}
+                        "source": str(source.relative_to(root)), "source_sha256": digest, "prompt_sha256": sha(prompt.encode()),
+                        **options}
                 record["attempts"].append(last)
                 for_task.append(last)
                 record.update(state="RUNNING", submissions=len(record["attempts"]))
                 journal.save()
                 label = "model call" if formatting is not None else "submission"
-                print(f"Generating {root.name}/{task.id} {label} {len(for_task)}", flush=True)
-                active_worker.generate(prompt, seed, directory / "reply.json", min(180, available), lease)
+                mode = " · requesting JSON with thinking off" if options.get("direct_json") else ""
+                print(f"Generating {root.name}/{task.id} {label} {len(for_task)}{mode}", flush=True)
+                active_worker.generate(prompt, seed, directory / "reply.json", min(180, available), lease, **options)
 
             directory = root / f"attempt-{last['number']:02d}"
             if last["status"] == "reserved":

@@ -217,6 +217,21 @@ def prompt_for(plan, task, source, feedback):
     return "\n\n".join(parts)
 
 
+def diagnostic_excerpt(stderr):
+    # A long assertion often ends in a dump of HTML. Keep the exception
+    # message and first difference instead of sending only the dump's tail.
+    exceptions = list(re.finditer(r"(?m)^[\w.]+(?:Error|Exception)(?=:|$)", stderr))
+    if exceptions:
+        message = stderr[exceptions[-1].start():]
+        difference = message.find("\nFirst differing element")
+        if difference > 360:
+            return message[:360] + " … " + message[difference:difference + 200]
+        return message[:560]
+    if len(stderr) > 560:
+        return stderr[:280] + " … " + stderr[-280:]
+    return stderr
+
+
 def run_checks(journal, plan, target, digest, groups, results, deadline):
     for group in groups:
         if group in results:
@@ -245,7 +260,7 @@ def run_checks(journal, plan, target, digest, groups, results, deadline):
             if (exit_code, stdout, stderr) != (case["exit"], case["stdout"].encode(), case["stderr"]):
                 failure = {"case": f"{group}/{case['id']} with args {case['args']!r} and stdin {case['stdin'][:200]!r}",
                            "expected": f"exit {case['exit']}, stdout {case['stdout'][:220]!r}, stderr {case['stderr'][:220]!r}",
-                           "observed": f"exit {exit_code}, stdout {stdout[:220]!r}, stderr tail {stderr[-400:]!r}"}
+                           "observed": f"exit {exit_code}, stdout {stdout[:220]!r}, stderr {diagnostic_excerpt(stderr)!r}"}
                 failures.append(failure)
         check_snapshot(target, digest)
         count = len(profile["cases"])

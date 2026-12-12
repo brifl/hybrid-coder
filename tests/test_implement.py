@@ -7,10 +7,11 @@ import sqlite3
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from hybrid_coder.implement import implement, read_record, status
 from hybrid_coder.live_worker import save_receipt
+from hybrid_coder.plan import diagnostic_excerpt
 from hybrid_coder.plan_git import publish_commit
 from hybrid_coder.plan_recovery import LEGACY_LIMITS
 from hybrid_coder.project001 import sha
@@ -47,6 +48,17 @@ class FenceTests(unittest.TestCase):
                     raw.replace(b'"kind":', b'"kind":"edit","kind":'), raw.replace(b'tools/', b'../')):
             with self.subTest(prefix=bad[:20]), self.assertRaises(ValueError):
                 decode_response(unwrap_json(bad), paths)
+
+
+class DiagnosticTests(unittest.TestCase):
+    def test_long_trace_preserves_exception_and_first_difference_without_verifier_source(self):
+        trace = ("Traceback\n    private_check(x)\nAssertionError: lists differ " + "x" * 900
+                 + "\nFirst differing element 7:\n'X'\n'Y'\n" + "z" * 2000)
+        excerpt = diagnostic_excerpt(trace)
+        self.assertTrue(excerpt.startswith("AssertionError: lists differ"))
+        self.assertIn("First differing element 7", excerpt)
+        self.assertNotIn("private_check", excerpt)
+        self.assertLess(len(excerpt), 600)
 
 
 class Worker:
@@ -196,6 +208,50 @@ class ImplementTests(unittest.TestCase):
         self.assertIn("print('three')", worker.prompts[-1])
         self.assertIn("task/result", worker.prompts[-1])
         self.assertEqual(implement(self.checkout, "main", None, True, self.unexpected_worker, retry_blocked=True)[1], result)
+
+    def test_upgrade_restores_only_the_clipped_failed_case_before_resuming(self):
+        self.plan(predecessor=True)
+        path = self.checkout / ".hybrid/checks/task.json"
+        fixture = json.loads(path.read_bytes())
+        fixture["cases"].append({**fixture["cases"][0], "id": "other", "args": ["other"]})
+        path.write_text(json.dumps(fixture))
+        git(self.checkout, "commit", "-am", "Add a passing control case")
+        git(self.checkout, "push", "origin", "main")
+        bad = ("import sys\nif len(sys.argv) == 1:\n"
+               "    raise AssertionError('missing heading in ' + 'x' * 900)\nprint('ok')\n")
+        worker = Worker(self.root, [create("first.py", "print('ok')\n"), None, create("tools/say.py", bad),
+                                    None, None, replace("len(sys.argv) == 1", "False")])
+        root, row = implement(self.checkout, "main", None, True, lambda: worker)
+        self.assertEqual(row["state"], "BLOCKED")
+        self.assertEqual(row["tasks_done"], ["first"])
+        report = (root / "report.md").read_text()
+        self.assertIn("Last checked candidate · task 1/2", report)
+        self.assertIn("AssertionError", report)
+        self.assertNotIn("missing heading", report)
+        self.assertIn("AssertionError: missing heading", worker.prompts[-1])
+
+        # Simulate the preceding controller, which only saved the tail of stderr.
+        row["binding"]["controller"]["plan.py"] = "earlier"
+        digest = sha(json.dumps(row["binding"]["controller"], sort_keys=True).encode())
+        attempt = row["attempts"][2]
+        clipped = "exit 1, stdout b'', stderr tail '" + "x" * 400 + "'"
+        attempt["feedback"]["observed"] = clipped
+        attempt["checks"]["task"]["failures"][0]["observed"] = clipped
+        with sqlite3.connect(root / "record.sqlite3") as db:
+            db.execute("UPDATE trial SET data=? WHERE id=1", (json.dumps(row),))
+        with patch("hybrid_coder.plan_recovery.OPT_IN_CONTROLLER", digest), self.assertRaises(KeyboardInterrupt):
+            implement(self.checkout, "main", None, True, Mock(side_effect=KeyboardInterrupt))
+        pending = read_record(root)
+        self.assertEqual(pending["recoveries"][-1]["diagnostic_checks"]["task"]["ran"], 1)
+        self.assertIn("AssertionError: missing heading", pending["repair_diagnostics"]["3"]["observed"])
+        self.assertEqual(pending["attempts"], row["attempts"])
+        with patch("hybrid_coder.plan_recovery.run_checks", side_effect=AssertionError("Repeated diagnostic")):
+            _, result = implement(self.checkout, "main", None, True, lambda: worker)
+        self.assertIn("AssertionError: missing heading", worker.prompts[-1])
+        self.assertIn("Return the JSON edit directly", worker.prompts[-1])
+        self.assertEqual(len(worker.prompts), 6)
+        self.assertEqual(result["state"], "PUBLISHED")
+        self.assertEqual(result["final_checks"]["task"]["passed"], 2)
 
     def test_fenced_scope_violation_blocks_recovery(self):
         self.plan()

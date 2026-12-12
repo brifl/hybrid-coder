@@ -5,7 +5,7 @@ import re
 import shlex
 
 from .controller import artifact
-from .live_worker import access_hint
+from .live_worker import access_hint, truncated
 from .plan_recovery import retryable
 
 
@@ -15,10 +15,17 @@ def red(message, stream):
     return message
 
 
-def attempt_result(attempt):
+def attempt_result(attempt, diagnostic=None):
     checks = attempt.get("checks", {})
     parts = [f"{group} {r['passed']}/{r['ran']}" for group, r in checks.items()]
-    if feedback := attempt.get("feedback"):
+    if truncated(attempt):
+        transport = attempt["transport"]
+        parts.append("Completion hit the output token limit")
+        if (tokens := transport.get("completion_tokens")) is not None:
+            parts.append(f"{tokens:,} output tokens")
+        if transport.get("empty_content"):
+            parts.append("no edit text")
+    elif feedback := diagnostic or attempt.get("feedback"):
         if attempt["status"] == "rejected":
             parts.append(f"{feedback['case']} · {feedback['observed']}")
         else:
@@ -30,11 +37,17 @@ def attempt_result(attempt):
                 detail += f" expected exit {expected[1]}, got {observed[1]}"
             elif expected and observed:
                 detail += " output mismatch"
+            error = re.search(r""", stderr ['"](AssertionError|TypeError|ValueError|KeyError|SyntaxError)\b""",
+                              feedback["observed"])
+            if error:
+                detail += f" ({error[1]})"
             parts.append(detail)
     if not parts:
         parts.append(attempt["status"])
     if attempt.get("json_fence"):
         parts.append("JSON fence removed")
+    if attempt.get("direct_json"):
+        parts.append("requested JSON with thinking off")
     return " · ".join(parts)
 
 
@@ -44,6 +57,7 @@ def summarize(root, row, *, terminal=None):
     milestone = binding["milestone"]
     done = row.get("tasks_done", [])
     attempts = row["attempts"]
+    diagnostics = row.get("repair_diagnostics", {})
     tasks = row.get("tasks") or list(dict.fromkeys([*done, *(a["task"] for a in attempts)]))
     pushes = row.get("publication", {}).get("attempts", 0)
     state = row["state"]
@@ -63,6 +77,12 @@ def summarize(root, row, *, terminal=None):
             last = attempts[-1]
             reason = f"{last['task']} · {attempt_result(last)} · {reason}"
         lines.append(red(f"ERROR: {reason}", terminal))
+        if retryable(row) and attempts[-1]["status"] == "rejected":
+            checked = next((a for a in reversed(attempts) if a["task"] == attempts[-1]["task"]
+                            and a["status"] == "failed"), None)
+            if checked:
+                result = attempt_result(checked, diagnostics.get(str(checked["number"])))
+                lines.append(f"Last checked candidate · {result}")
         if hint := access_hint(reason):
             lines.append(hint)
     if state == "ENVIRONMENT_BLOCKED" and not row["submissions"]:
@@ -78,9 +98,12 @@ def summarize(root, row, *, terminal=None):
         result = "verified" if task in done else entries[-1]["status"] if entries else "pending"
         lines.append(f"- `{task}` — {result}, {len(entries)} model call(s)")
         for index, entry in enumerate(entries, 1):
-            lines.append(f"  - Attempt {index} · {attempt_result(entry)}")
+            result = attempt_result(entry, diagnostics.get(str(entry["number"])))
+            lines.append(f"  - Attempt {index} · {result}")
     for entry in row.get("recoveries", []):
         detail = f"Reused saved reply {entry['reused_reply']}." if "reused_reply" in entry else "New repair round."
+        if entry.get("diagnostic_checks"):
+            detail += " Rechecked the failed case for a clearer diagnostic."
         lines.append(f"Recovery for `{entry['task']}` · {detail}")
     if check := row.get("current_check"):
         if state in ("CHECKING", "INTERRUPTED"):

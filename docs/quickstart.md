@@ -10,6 +10,8 @@
 
 If a task ran out of submissions or formatting retries, the next launch keeps verified tasks and grants the blocked task one fresh ten-minute round on the same revision. It continues the milestone if the task passes. An interruption resumes the existing round. Use `--no-retry-blocked` to leave an exhausted task stopped.
 
+If Qwen runs out of output tokens, Hybrid Coder keeps the last complete candidate and requests JSON with thinking off on subsequent calls. No configuration change is needed.
+
 ## First time only
 
 Use WSL2 with Python 3.11 or newer. On Ubuntu, install missing tools with `sudo apt install python3 git bubblewrap util-linux`. Skip the clone if you already have Hybrid Coder.

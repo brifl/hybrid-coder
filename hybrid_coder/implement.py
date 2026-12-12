@@ -14,7 +14,7 @@ from .m2 import advance_tasks, check_snapshot, current_candidate, safe_run_dir
 from .m2_batch import lock
 from .plan import CODER_GUIDE, LIMITS, PLAN_FILE, VERIFIER, identifier, load_plan, parse_json, prompt_for, run_checks
 from .plan_git import GitError, commit_candidate, fetch_head, git, publish_commit, target_origin
-from .plan_recovery import LEGACY_LIMITS, recover, retryable
+from .plan_recovery import LEGACY_LIMITS, recover, refresh_diagnostic, retryable
 from .plan_status import save_report, summarize
 from .project001 import sha
 from .sandbox import run_isolated
@@ -102,6 +102,9 @@ def run_milestone(journal, plan, repo, root, worker, lease):
     check_snapshot(root / "base", record["base_sha256"])
     current, digest = current_candidate(record, root)
     check_snapshot(current, digest)
+    refresh_diagnostic(journal, plan, current, digest)
+    if record["state"] == "BLOCKED":
+        return
     advance_tasks(journal, root, plan.tasks, worker, None, LIMITS, lease,
                   lambda task, source, feedback: prompt_for(plan, task, source, feedback),
                   lambda target, tree, groups, results, deadline:
