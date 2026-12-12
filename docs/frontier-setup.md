@@ -7,9 +7,11 @@ You can do the document review from this file and the target files alone. If you
 ## 1. Find what the coder will actually see
 
 1. Read the target's `AGENTS.md`, README, requested milestone, `.hybrid/plan.json`, every file in `design_docs` and every check fixture. Compare them with the human's latest decisions. Preserve unrelated edits.
-2. Each task starts with a fresh context. The controller sends that task's objective, allowed paths, criteria covered by its checks, **all listed design docs**, the current text of `context` and `write_paths`, and [the local coder instructions](local-coder.md). A repair also gets the first failure. A README, project instructions, a linked page or a previous conversation is invisible unless its contents are explicitly included.
+2. Each task starts with a fresh context. The controller sends that task's objective, allowed paths, criteria covered by its checks, **all listed design docs**, the current text of `context` and `write_paths`, and [the local coder instructions](local-coder.md). A repair also gets the first failure and, when available, a task source location and a summary of repeated failures. A README, project instructions, a linked page or a previous conversation is invisible unless its contents are explicitly included.
 3. Put every required behavior in the listed design document or task. Specify file and module names, callable signatures, types, defaults, storage format, ordering, edge cases, errors and exact CLI output where applicable. State what each task produces for the next one. Remove contradictions across documents. Return any unresolved product choice as a specific question.
 4. Walk each task in order using only those inputs. Could a coder implement the task and understand a failing check without guessing or reading another file? Include missing source in `context`. Keep secrets, check fixtures, reference answers and setup instructions out of model inputs.
+
+For an integration task, describe the caller's side of the interface. Specify which callback receives which arguments, what the function returns, and how error paths behave. For example, a WSGI application calls `start_response(status, headers)` and returns an iterable of bytes, including on redirects and errors. Give a failing assertion enough public context to identify the operation, such as the request method and route. Leave out private inputs, large payloads and verifier source.
 
 ## 2. Make the target commit runnable
 

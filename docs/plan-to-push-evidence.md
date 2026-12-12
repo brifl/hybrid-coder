@@ -38,3 +38,18 @@ All 19 controller tests passed with the pinned Project 001 source. The plan inte
 **Live Qwen repair.** On upgrade the controller rechecked only the failing case to recover the assertion. It requested JSON with thinking off. Qwen added the missing accessible label in one call (48 output tokens), then implemented the export CLI in one call (41 output tokens). Both edits passed on their first live submission. No one edited the candidate between those calls. The first eight receipts were unchanged.
 
 The final commit `8be091a3b9ec17bd14f20226e5b22e689168f78b` passed 7/7 cases in the sandbox. The local test remote received one push. Repeating the launch returned the identical saved record. The WSL test directory is `$HOME/hybrid-coder-evaluations/bounded-qwen-repair-5phzyyse`. Only the two live calls measure model performance in this rehearsal.
+
+## Recovery after a repeated interface failure
+
+**Scripted setup.** In four separate WSL runs, Codex supplied a museum directory fixture and seven scripted replies to controller `3f0389d`. Four tasks passed. Three candidates for the last task scored 1/5. Each returned a tuple from a WSGI application, ignored the callback and failed four requests with the same `TypeError`. The larger variants also mishandled a wrong HTTP method.
+
+**Live Qwen repairs.** Each upgrade resumed with those seven receipts intact. Qwen authored all subsequent edits with JSON requested and thinking off. Each run ended with 9/9 final cases, one fast-forward to its own local test remote and an identical journal on repeat.
+
+| WSL directory under `$HOME/hybrid-coder-evaluations` | Live web scores | Output tokens per call | Verified commit |
+| --- | --- | --- | --- |
+| `museum-repair-_be0tyv2` | 5/5 | 638 | `94ab90fb` |
+| `gallery-repair-6uyuczx8` | 4/5 → 5/5 | 704, 93 | `a70c5a14` |
+| `gallery-plain-2hq9eny_` | 4/5 → 5/5 | 704, 93 | `e0c14247` |
+| `gallery-launch-ghyn19ns` | 4/5 → 5/5 | 704, 93 | `831aa678` |
+
+The last run exercised the one-argument launcher twice, starting with the previous controller installed. The first repair prompt was 46,593 bytes. Qwen fixed the callback and response body, then corrected method handling after seeing `AssertionError: 404 != 405`. No extra launch was needed for the second repair. The repeat updated the checkout without another generation or push. These related fixtures measure recovery from a known fault. They do not estimate success on unrelated applications.

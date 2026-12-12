@@ -6,6 +6,7 @@ import shlex
 
 from .controller import artifact
 from .live_worker import access_hint, truncated
+from .plan_feedback import failure_pattern
 from .plan_recovery import retryable
 
 
@@ -77,6 +78,10 @@ def summarize(root, row, *, terminal=None):
             last = attempts[-1]
             reason = f"{last['task']} · {attempt_result(last)} · {reason}"
         lines.append(red(f"ERROR: {reason}", terminal))
+        if retryable(row):
+            task = attempts[-1]["task"]
+            if pattern := failure_pattern([a for a in attempts if a["task"] == task]):
+                lines.append(pattern)
         if retryable(row) and attempts[-1]["status"] == "rejected":
             checked = next((a for a in reversed(attempts) if a["task"] == attempts[-1]["task"]
                             and a["status"] == "failed"), None)

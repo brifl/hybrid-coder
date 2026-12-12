@@ -54,4 +54,8 @@ The command verifies the remote pin, snapshots, saved replies and task receipts 
 
 For long Python errors, repair feedback retains the exception message and the first differing element when available. On upgrade, if an older failure saved only the tail of a long error, the controller can rerun just that case against the same candidate. It saves the new diagnostic separately and keeps the original check record. The diagnostic cannot authorize publication. If the same case now passes on the unchanged candidate, the run stops for review.
 
+When cases share a diagnostic or successive checked candidates hit the same first failure, the controller reports the counts and asks Qwen to trace the shared behavior. Rejected replies do not count as checked candidates. Repair prompts can include the score, remaining attempts and the innermost traceback location in the task's declared source. The controller looks up that line in the current snapshot.
+
+On a shared or repeated failure or a Python `TypeError`, a sandboxed parser looks for unused parameters in writable Python files. It can flag a missing WSGI callback, for example. This optional inspection imports no candidate code, makes no model call and has no effect on acceptance. Hints yield space to the source and first failure if the prompt approaches 56,000 bytes.
+
 The [live evidence](plan-to-push-evidence.md) records a Qwen repair, a verified test-remote push, a failed release check, and a repeat with the model endpoint unavailable.

@@ -6,7 +6,8 @@ from pathlib import Path, PurePosixPath
 import re
 import time
 
-from .m2 import check_snapshot
+from .m2 import MAX_PROMPT_BYTES, check_snapshot
+from .plan_feedback import repair_notes, source_location
 from .project001 import ROOT, unique_keys
 from .sandbox import run_isolated
 
@@ -207,17 +208,39 @@ def prompt_for(plan, task, source, feedback):
              "Allowed files: " + ", ".join(task.write_paths),
              "Acceptance\n" + "\n".join(f"{key} {plan.acceptance[key]}" for key in criteria)]
     parts.extend(f"Design {path}\n{content}" for path, content in plan.design.items())
+    sources = {}
     for path in dict.fromkeys((*task.context, *task.write_paths)):
         file = source / path
-        parts.append(f"Source {path}\n" + (file.read_text(encoding="utf-8") if file.is_file() else "(absent)"))
+        sources[path] = file.read_text(encoding="utf-8") if file.is_file() else "(absent)"
+        parts.append(f"Source {path}\n" + sources[path])
     if feedback:
         parts.append(f"Repair the first issue.\nCase: {feedback['case']}\nExpected: {feedback['expected']}\n"
                      f"Observed: {feedback['observed']}")
     parts.append(CODER_GUIDE.read_text(encoding="utf-8"))
+    if feedback:
+        # Hints must never crowd out the current source, failure or edit rules.
+        room = min(1400, MAX_PROMPT_BYTES - len("\n\n".join(parts).encode()))
+        notes = list(repair_notes(feedback, sources))
+        paths = [p for p in task.write_paths if p.endswith(".py") and (source / p).is_file()]
+        if room > 0 and paths and (feedback.get("pattern") or "TypeError:" in feedback["observed"]):
+            code, output, _ = run_isolated(source, VERIFIER, ["--inspect", *paths], 2, hide_plan=True)
+            if code == 0:
+                notes.extend(output.decode(errors="replace").splitlines())
+        for note in notes:
+            size = len(note.encode()) + 2
+            if size <= room:
+                parts.insert(-1, note)
+                room -= size
     return "\n\n".join(parts)
 
 
 def diagnostic_excerpt(stderr):
+    # A custom exception may have no Error or Exception suffix. Drop its
+    # traceback too, including any source lines from the private harness.
+    _, trace, tail = stderr.rpartition("Traceback (most recent call last):")
+    if trace:
+        message = re.search(r"(?m)^\S", tail)
+        stderr = tail[message.start():] if message else "Python traceback without an exception message."
     # A long assertion often ends in a dump of HTML. Keep the exception
     # message and first difference instead of sending only the dump's tail.
     exceptions = list(re.finditer(r"(?m)^[\w.]+(?:Error|Exception)(?=:|$)", stderr))
@@ -233,6 +256,9 @@ def diagnostic_excerpt(stderr):
 
 
 def run_checks(journal, plan, target, digest, groups, results, deadline):
+    index = len(journal.data.get("tasks_done", []))
+    task = plan.tasks[index] if index < len(plan.tasks) else None
+    allowed = (*task.context, *task.write_paths) if task else ()
     for group in groups:
         if group in results:
             if results[group]["candidate_sha256"] != digest:
@@ -261,6 +287,8 @@ def run_checks(journal, plan, target, digest, groups, results, deadline):
                 failure = {"case": f"{group}/{case['id']} with args {case['args']!r} and stdin {case['stdin'][:200]!r}",
                            "expected": f"exit {case['exit']}, stdout {case['stdout'][:220]!r}, stderr {case['stderr'][:220]!r}",
                            "observed": f"exit {exit_code}, stdout {stdout[:220]!r}, stderr {diagnostic_excerpt(stderr)!r}"}
+                if location := source_location(stderr, allowed):
+                    failure["location"] = location
                 failures.append(failure)
         check_snapshot(target, digest)
         count = len(profile["cases"])

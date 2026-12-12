@@ -13,8 +13,12 @@ import time
 from .controller import Journal, artifact
 from .live_worker import LiveWorker, completion, truncated
 from .m2_profiles import CSV, CSV_VERIFIER, VIBE, expected_baseline, verify, worker_prompt
+from .plan_feedback import check_score, failure_pattern
 from .project001 import PROJECT, ROOT, VERIFIER, load_manifest, sha
 from .workspace import ScopeError, apply_edits, candidate_diff, decode_response, export_base, snapshot, tree_hash, unwrap_json
+
+
+MAX_PROMPT_BYTES = 56_000
 
 
 def safe_run_dir(directory, source=None):
@@ -161,11 +165,13 @@ def format_failure(attempt):
             and attempt["feedback"]["case"] in ("invalid completion", "invalid edit response"))
 
 
-def repair_feedback(attempts, diagnostics):
+def repair_feedback(attempts, diagnostics, remaining):
     last = attempts[-1]
     failure = next((a for a in reversed(attempts) if a["status"] == "failed"), None)
     if failure:
-        feedback = diagnostics.get(str(failure["number"]), failure["feedback"])
+        feedback = {**diagnostics.get(str(failure["number"]), failure["feedback"]),
+                    "pattern": failure_pattern(attempts),
+                    "progress": f"{check_score(failure)}. Implementation attempts left in this round: {remaining}."}
     else:
         feedback = last["feedback"]
     if last["status"] == "rejected":
@@ -213,25 +219,29 @@ def advance_tasks(journal, root, tasks, worker, seed, limits, lease, prompt_for,
                     reason = "Output retry budget exhausted." if truncated(last) else "Formatting retry budget exhausted."
                     journal.block("rejected", reason)
                     return
-                if len(current) - malformed >= maximum:
+                remaining = maximum - (len(current) - malformed)
+                if remaining <= 0:
                     journal.block(last["status"], "Submission budget exhausted.")
                     return
-                available = deadline - time.time()
-                if available <= 0:
+                if deadline <= time.time():
                     journal.block("trial_timeout", "Time budget expired before generation.")
                     return
                 source, digest = current_candidate(record, root)
                 check_snapshot(source, digest)
                 feedback = last["feedback"] if last else initial_feedback
                 if last and formatting is not None:
-                    feedback = repair_feedback(for_task, record.get("repair_diagnostics", {}))
+                    feedback = repair_feedback(for_task, record.get("repair_diagnostics", {}), remaining)
                 prompt = prompt_for(task, source, feedback)
-                if len(prompt.encode()) > 56_000:
+                if len(prompt.encode()) > MAX_PROMPT_BYTES:
                     journal.block("input_limit", "Prompt exceeded the local input size limit.")
                     return
                 number = len(record["attempts"]) + 1
                 directory = root / f"attempt-{number:02d}"
                 active_worker = worker()
+                available = deadline - time.time()
+                if available <= 0:
+                    journal.block("trial_timeout", "Time budget expired before generation.")
+                    return
                 options = generation_options(active_worker, record["attempts"], bool(last)) if formatting is not None else {}
                 directory.mkdir(mode=0o700, exist_ok=True)
                 artifact(directory / "prompt.txt", prompt.encode())
@@ -263,6 +273,11 @@ def advance_tasks(journal, root, tasks, worker, seed, limits, lease, prompt_for,
             if failures:
                 last.update(status="failed", ended_at=time.time(), feedback=failures[0])
                 journal.save()
+                if formatting is not None:
+                    name = failures[0]["case"].split(" with args", 1)[0]
+                    print(f"{check_score(last)} · First failure at {name}", flush=True)
+                    if pattern := failure_pattern(for_task):
+                        print(pattern, flush=True)
                 continue
             last.update(status="passed", ended_at=time.time())
             finished.append(task.id)

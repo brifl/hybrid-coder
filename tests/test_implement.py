@@ -11,7 +11,8 @@ from unittest.mock import Mock, patch
 
 from hybrid_coder.implement import implement, read_record, status
 from hybrid_coder.live_worker import save_receipt
-from hybrid_coder.plan import diagnostic_excerpt
+from hybrid_coder.plan import diagnostic_excerpt, load_plan, prompt_for
+from hybrid_coder.plan_feedback import failure_pattern, source_location
 from hybrid_coder.plan_git import publish_commit
 from hybrid_coder.plan_recovery import LEGACY_LIMITS
 from hybrid_coder.project001 import sha
@@ -51,6 +52,25 @@ class FenceTests(unittest.TestCase):
 
 
 class DiagnosticTests(unittest.TestCase):
+    def test_failure_streak_ignores_rejections_and_stops_on_a_different_observation(self):
+        def failed(message):
+            first = {"case": "cli/main", "expected": "ok", "observed": message}
+            return {"status": "failed", "feedback": first, "checks": {"cli": {"failures": [first]}}}
+
+        history = [failed("one"), failed("two"), {"status": "rejected"}, failed("two")]
+        self.assertIn("2 consecutive checked candidates", failure_pattern(history))
+        self.assertEqual(failure_pattern([*history, failed("one")]), "")
+        self.assertEqual(failure_pattern([{"status": "rejected"}]), "")
+
+    def test_trace_location_is_limited_to_declared_sources(self):
+        trace = ('  File "/target/lib/worker.py", line 2, in entry\n'
+                 '  File "/target/lib/worker.py", line 7, in parse\n'
+                 '  File "/target/lib/../hidden.py", line 3, in private_case\n')
+        self.assertEqual(source_location(trace, ["lib/worker.py"]), ["lib/worker.py", 7])
+        self.assertIsNone(source_location(trace, ["worker.py"]))
+        stderr = "Traceback (most recent call last):\n" + trace + "    private_case()\nStopIteration\n"
+        self.assertEqual(diagnostic_excerpt(stderr), "StopIteration\n")
+
     def test_long_trace_preserves_exception_and_first_difference_without_verifier_source(self):
         trace = ("Traceback\n    private_check(x)\nAssertionError: lists differ " + "x" * 900
                  + "\nFirst differing element 7:\n'X'\n'Y'\n" + "z" * 2000)
@@ -252,6 +272,85 @@ class ImplementTests(unittest.TestCase):
         self.assertEqual(len(worker.prompts), 6)
         self.assertEqual(result["state"], "PUBLISHED")
         self.assertEqual(result["final_checks"]["task"]["passed"], 2)
+
+    def test_repeated_interface_failure_survives_upgrade_and_guides_next_repair(self):
+        self.plan(predecessor=True)
+        (self.checkout / "tools").mkdir()
+        (self.checkout / "tools/probe.py").write_text(
+            "import sys\nfrom say import app\n"
+            "calls = []\n"
+            "def private_callback(status, fields): calls.append(status)\n"
+            "if sys.argv[1] != 'import':\n"
+            "    body = b''.join(app({'PATH_INFO': sys.argv[1]}, private_callback))\n"
+            "    assert calls == ['200 OK'] and body == sys.argv[1].encode()\n"
+            "print('ok')\n")
+        spec = {"entrypoint": "tools/probe.py", "cases": [
+            {"id": name, "args": [name], "stdin": "", "stdout": "ok\n", "stderr": "", "exit": 0}
+            for name in ("item", "price", "menu", "sale", "import")]}
+        for group in ("task", "release"):
+            (self.checkout / f".hybrid/checks/{group}.json").write_text(json.dumps(spec))
+        git(self.checkout, "add", ".")
+        git(self.checkout, "commit", "-m", "Check the WSGI interface")
+        git(self.checkout, "push", "origin", "main")
+        broken = ("def app(environ, start_response):\n"
+                  "    data = environ['PATH_INFO'].encode()\n"
+                  "    return '200 OK', [], [data]\n")
+        worker = Worker(self.root, [create("first.py", "print('ok')\n"), create("tools/say.py", broken),
+                                    replace(".encode()", ".encode('utf-8')"),
+                                    replace("[data]", "[bytes(data)]")])
+        work, row = implement(self.checkout, "main", None, True, lambda: worker)
+        self.assertEqual(row["tasks_done"], ["first"])
+        report = (work / "report.md").read_text()
+        self.assertIn("4 cases share the first failure", report)
+        self.assertIn("Same first failure on 3 consecutive checked candidates", report)
+        self.assertNotIn("bytes-like", report)
+        self.assertNotIn("start_response", report)
+        self.assertNotIn("publication", row)
+        self.assertIn("never reads start_response", worker.prompts[2])
+
+        row["binding"]["controller"]["plan.py"] = "old"
+        digest = sha(json.dumps(row["binding"]["controller"], sort_keys=True).encode())
+        with sqlite3.connect(work / "record.sqlite3") as db:
+            db.execute("UPDATE trial SET data=? WHERE id=1", (json.dumps(row),))
+        repair = Worker(self.root, [None, replace("return '200 OK', [], [bytes(data)]",
+                                                "start_response('200 OK', [])\n    return [data]")])
+        with patch("hybrid_coder.plan_recovery.DIRECT_JSON_CONTROLLER", digest):
+            _, resumed = implement(self.checkout, "main", None, True, lambda: repair)
+        self.assertEqual(resumed["state"], "PUBLISHED")
+        self.assertEqual(resumed["attempts"][:4], row["attempts"])
+        self.assertNotIn("diagnostic_checks", resumed["recoveries"][-1])
+        self.assertEqual(len(repair.prompts), 2)
+        for prompt in repair.prompts:
+            self.assertIn("Same first failure on 3", prompt)
+            self.assertIn("4 cases share", prompt)
+            self.assertIn("1/5 cases passed. Implementation attempts left in this round: 3", prompt)
+            self.assertIn("TypeError: sequence item 0", prompt)
+            self.assertIn("call start_response(status, headers)", prompt)
+            self.assertIn("iterable of bytes", prompt)
+            self.assertNotIn("private_callback", prompt)
+        self.assertEqual(resumed["final_checks"]["release"]["passed"], 5)
+        self.assertEqual(resumed["publication"]["attempts"], 1)
+        self.assertEqual(implement(self.checkout, "main", None, True, self.unexpected_worker)[1], resumed)
+
+    def test_task_frame_and_unused_parameter_are_optional_and_keep_prompt_within_limit(self):
+        self.plan()
+        worker = Worker(self.root, [create("tools/say.py", "def convert(text, emit):\n"
+                                         "    return text + 1\nconvert('x', print)\n"),
+                                    replace("return text + 1", "emit('ok')")])
+        work, row = implement(self.checkout, "main", None, True, lambda: worker)
+        self.assertEqual(row["state"], "PUBLISHED")
+        self.assertIn("tools/say.py:2  return text + 1", worker.prompts[1])
+        self.assertIn("convert never reads emit", worker.prompts[1])
+        self.assertNotIn("return text", (work / "report.md").read_text())
+        plan = load_plan(work / "base")
+        feedback = row["attempts"][0]["feedback"]
+        source = work / "attempt-01/candidate"
+        with patch("hybrid_coder.plan.run_isolated", return_value=(None, b"", "timeout")):
+            partial = prompt_for(plan, plan.tasks[0], source, feedback)
+        self.assertIn("TypeError", partial)
+        self.assertNotIn("never reads", partial)
+        with patch("hybrid_coder.plan.MAX_PROMPT_BYTES", len(partial.encode())):
+            self.assertEqual(prompt_for(plan, plan.tasks[0], source, feedback), partial)
 
     def test_fenced_scope_violation_blocks_recovery(self):
         self.plan()
