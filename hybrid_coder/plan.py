@@ -14,7 +14,8 @@ from .sandbox import run_isolated
 PLAN_FILE = ".hybrid/plan.json"
 CODER_GUIDE = ROOT / "docs/local-coder.md"
 VERIFIER = Path(__file__).with_name("plan_probe.py")
-LIMITS = {"candidate_submissions": 3, "elapsed_seconds": 600, "automatic_frontier_requests": 0}
+LIMITS = {"candidate_submissions": 3, "format_retries": 2, "max_tokens": 16384,
+          "elapsed_seconds": 600, "automatic_frontier_requests": 0}
 
 
 @dataclass(frozen=True)

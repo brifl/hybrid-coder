@@ -14,6 +14,7 @@ from .m2 import advance_tasks, check_snapshot, current_candidate, safe_run_dir
 from .m2_batch import lock
 from .plan import CODER_GUIDE, LIMITS, PLAN_FILE, VERIFIER, identifier, load_plan, parse_json, prompt_for, run_checks
 from .plan_git import GitError, commit_candidate, fetch_head, git, publish_commit, target_origin
+from .plan_recovery import LEGACY_LIMITS, recover, retryable
 from .plan_status import save_report, summarize
 from .project001 import sha
 from .sandbox import run_isolated
@@ -63,7 +64,8 @@ def open_journal(database, binding, previous, root):
     if (previous and previous["state"] == "ENVIRONMENT_BLOCKED" and previous["binding"] != binding
             and not previous["submissions"] and not previous["attempts"] and not previous.get("tasks_done")
             and not any(previous["checks"].values()) and not previous.get("worker") and not previous.get("commit")
-            and previous["binding"] | {"controller": binding["controller"],
+            and previous["binding"]["limits"] in (LEGACY_LIMITS, binding["limits"])
+            and previous["binding"] | {"controller": binding["controller"], "limits": binding["limits"],
                                        "response_sha256": binding["response_sha256"]} == binding):
         check_snapshot(root / "base", previous["base_sha256"])
         journal = Journal(database, previous["binding"])
@@ -192,7 +194,7 @@ def check_environment(target):
         raise WorkerError("Sandbox preflight failed. Check Bubblewrap, prlimit, and user namespace support in WSL.")
 
 
-def implement(directory, branch, milestone, authorize_push, worker_factory=None):
+def implement(directory, branch, milestone, authorize_push, worker_factory=None, *, retry_blocked=False):
     state, key, ref, origin = branch_state(directory, branch)
     with lock(state / "run.lock") as lease, ExitStack() as resources:
         repo = state / "objects.git"
@@ -209,7 +211,18 @@ def implement(directory, branch, milestone, authorize_push, worker_factory=None)
         base = previous["binding"]["base"] if previous else head
         if previous and previous.get("state") == "PUBLISHED":
             return save_report(root, previous)
-        if previous and previous.get("state") == "BLOCKED":
+        if retry_blocked and previous and previous.get("recoveries") and previous["state"] != "BLOCKED":
+            # Repeating an interrupted recovery resumes the already authorized
+            # round, including its original deadline.
+            retry_blocked = False
+        if retry_blocked:
+            if not previous or not retryable(previous):
+                raise ValueError("Retry requires a saved task blocked by exhausted submissions or formatting retries.")
+            if head != base:
+                raise ValueError("The remote moved. Saved work is preserved. Use a new milestone ID on the current base.")
+            # Compare the saved export with the selected Git revision before reusing work.
+            export_tree(repo, base, root / "base", 60)
+        elif previous and previous.get("state") == "BLOCKED":
             return save_report(root, previous)
         if not previous:
             export_tree(repo, base, root / "base", 60)
@@ -217,7 +230,11 @@ def implement(directory, branch, milestone, authorize_push, worker_factory=None)
         if plan.milestone != selected:
             raise ValueError("Requested milestone is absent from the selected remote revision.")
         database = resources.enter_context(closing(sqlite3.connect(root / "record.sqlite3")))
-        journal = open_journal(database, binding_for(base, plan, key, ref), previous, root)
+        binding = binding_for(base, plan, key, ref)
+        if retry_blocked:
+            journal = recover(database, binding, previous, root, plan)
+        else:
+            journal = open_journal(database, binding, previous, root)
         row = journal.data
         artifact(state / "active-milestone", (selected + "\n").encode())
         row.setdefault("tasks", [task.id for task in plan.tasks])
@@ -237,7 +254,8 @@ def implement(directory, branch, milestone, authorize_push, worker_factory=None)
             return root, row
         if previous:
             print(f"Resuming {selected} · {len(row.get('tasks_done', []))}/{len(plan.tasks)} tasks verified", flush=True)
-        get_worker = ready_worker(journal, resources, worker_factory or (lambda: LiveWorker(settings())))
+        get_worker = ready_worker(journal, resources, worker_factory or (
+            lambda: LiveWorker(settings(), max_tokens=LIMITS["max_tokens"])))
         try:
             if not row.get("verified"):
                 check_environment(root / "base")

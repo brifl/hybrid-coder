@@ -94,6 +94,15 @@ def publish(staging, destination):
         staging.rename(destination)
 
 
+def unwrap_json(raw):
+    """Recognize only a single whole-message fence. Keep the original byte limit."""
+    if len(raw) <= 65536:
+        match = re.fullmatch(rb"```(?:json)?[ \t]*\r?\n(.*?)\r?\n[ \t]*```", raw.strip(), re.I | re.S)
+        if match:
+            return match[1]
+    return raw
+
+
 def decode_response(raw, allowed, create_paths=()):
     if len(raw) > 65536:
         raise ValueError("Worker response exceeds 65536 bytes.")

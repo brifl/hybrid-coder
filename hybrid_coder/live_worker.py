@@ -105,7 +105,7 @@ def completion(receipt):
 
 
 class LiveWorker:
-    def __init__(self, config, no_seed=False):
+    def __init__(self, config, no_seed=False, *, max_tokens=8192):
         self.config = config
         response = request(config, "/models", None, 15)
         if response["status"] != "received":
@@ -124,7 +124,7 @@ class LiveWorker:
         except (KeyError, TypeError, AttributeError, ValueError, RecursionError):
             raise WorkerError("Choose a served model with HYBRID_CODER_MODEL when /models is ambiguous or the configured ID is absent.") from None
         self.identity = {"kind": "live", "model": model, "context_configured": 65536,
-                         "max_tokens": 8192, "temperature": 0.2, "seed_sent": not no_seed,
+                         "max_tokens": max_tokens, "temperature": 0.2, "seed_sent": not no_seed,
                          "origin_digest": hashlib.sha256(config["base"].encode()).hexdigest()}
 
     def payload(self, prompt, seed, max_tokens):

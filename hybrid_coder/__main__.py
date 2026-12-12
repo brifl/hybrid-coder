@@ -119,12 +119,16 @@ def main():
     planned.add_argument("--branch", required=True, help="Select one remote branch explicitly.")
     planned.add_argument("--milestone", help="Select or resume the named plan milestone.")
     planned.add_argument("--push", action="store_true", help="Authorize a normal fast-forward of the selected branch.")
+    retry_help = "Authorize another bounded round for the task that exhausted its budget."
+    planned.add_argument("--retry-blocked", action="store_true", help=retry_help)
     saved = commands.add_parser("status", help="Read saved milestone progress and recovery guidance.")
     saved.add_argument("--branch", required=True, help="Select the target branch.")
     saved.add_argument("--milestone", help="Show the named saved milestone instead of the most recent one.")
     starter = commands.add_parser("start", help="Update checkouts and launch the target plan using .env defaults.")
-    starter.add_argument("--check", action="store_true",
-                         help="Check .env, sandbox and live chat. Optionally validate the remote plan. Never launch or push.")
+    mode = starter.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true",
+                      help="Check .env, sandbox and live chat. Optionally validate the remote plan. Never launch or push.")
+    mode.add_argument("--retry-blocked", action="store_true", help=retry_help)
     starter.add_argument("repo_url", nargs="?", help="Target repository URL. Required for launch.")
     for command in (run, demonstration):
         command.add_argument("--source-repo", required=True, type=Path, help="Local Git repository with the pinned commit.")
@@ -136,9 +140,10 @@ def main():
             from .start import start
             if not args.repo_url and not args.check:
                 starter.error("Supply a target repository URL or use --check to test setup.")
-            return start(args.repo_url, check=args.check)
+            return start(args.repo_url, check=args.check, retry_blocked=args.retry_blocked)
         if args.command == "implement":
-            return show_outcome(*implement(Path.cwd(), args.branch, args.milestone, args.push))
+            return show_outcome(*implement(Path.cwd(), args.branch, args.milestone, args.push,
+                                           retry_blocked=args.retry_blocked))
         if args.command == "status":
             return status(Path.cwd(), args.branch, args.milestone)
         if args.command == "live-eval":

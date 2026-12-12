@@ -27,7 +27,7 @@ Use [the working two-task example](../examples/python-milestone/.hybrid/plan.jso
 
 Use unique IDs of 1–64 characters starting with a letter or digit, then letters, digits, `-` or `_`. Use repository-relative paths with forward slashes. Include happy paths, boundary cases and invalid inputs. Independently derive expectations from the contract. Never weaken a check to match a candidate.
 
-Each case runs in a separate network-disabled sandbox with a read-only project, a temporary writable `/tmp` and hidden `.hybrid`. A case cannot rely on state from a previous case. Only the Python CLI profile is available. For behavior it cannot measure, explain the gap and arrange review. The local coder has three submissions and ten minutes per task.
+Each case runs in a separate network-disabled sandbox with a read-only project, a temporary writable `/tmp` and hidden `.hybrid`. A case cannot rely on state from a previous case. Only the Python CLI profile is available. For behavior it cannot measure, explain the gap and arrange review. Each task gets three implementation attempts and up to two extra formatting retries within ten minutes.
 
 **If a run already pinned a revision, give a changed target revision a new milestone ID**, even for a docs-only correction. Reusing the old ID selects the saved run. If only the workstation configuration changed and the remote revision stayed the same, keep the ID and retry. Never delete run records to force a restart.
 
@@ -66,6 +66,7 @@ Require exit 0, `Plan OK` with the intended milestone and SHA, `Sandbox OK`, suc
 | Missing plan or unexpected SHA | Check the selected branch, remote and whether the design and fixtures are tracked and pushed. A local change is invisible to launch. |
 | `/models` or `/chat/completions` returns 401 or 403 | Run `./hybrid-coder-start.sh --check` in the same WSL shell. Check the API base including `/v1`, optional model bearer key, shell overrides and gateway access for the Hybrid Coder client. Git credentials are separate. Keep authentication and TLS enabled. |
 | Sandbox error | Check WSL2, `bwrap`, `prlimit` and user namespace support. Keep isolation enabled. |
+| Task exhausted its budget | Read the last error and the per-attempt check counts. If the plan is still correct and the remote is unchanged, give the human the [retry command](quickstart.md). Keep the same milestone ID. |
 | `REMOTE_MOVED` | Preserve the previous run. Reconcile the contract with current remote changes and assign a fresh milestone ID. |
 
 Return the changed paths, remaining ambiguities, validated SHA, milestone, review policy, evidence and any unverified steps. Give the human the single launch command `./hybrid-coder-start.sh REPO_URL` from the Hybrid Coder directory. **Stop here unless separately authorized to run and publish.**

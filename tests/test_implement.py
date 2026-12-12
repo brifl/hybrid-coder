@@ -9,10 +9,12 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from hybrid_coder.implement import implement, status
+from hybrid_coder.implement import implement, read_record, status
 from hybrid_coder.live_worker import save_receipt
 from hybrid_coder.plan_git import publish_commit
+from hybrid_coder.plan_recovery import LEGACY_LIMITS
 from hybrid_coder.project001 import sha
+from hybrid_coder.workspace import decode_response, unwrap_json
 
 
 def git(root, *args):
@@ -23,6 +25,30 @@ def create(path, code):
     return {"kind": "edit", "edits": [{"op": "create", "path": path, "content": code}]}
 
 
+def replace(before, after):
+    return {"kind": "edit", "edits": [{"path": "tools/say.py", "before": before, "after": after}]}
+
+
+def fenced(value):
+    return "```json\n" + json.dumps(value) + "\n```"
+
+
+class FenceTests(unittest.TestCase):
+    def test_only_one_complete_fence_is_unwrapped_and_original_validation_still_applies(self):
+        response = replace("a", "b")
+        raw = fenced(response).encode()
+        paths = ["tools/say.py"]
+        with self.assertRaises(ValueError):
+            decode_response(raw, paths)  # Frozen evaluation parser remains strict.
+        for good in (raw, raw.replace(b"json", b""), b"  " + raw.replace(b"\n", b"\r\n") + b"\n"):
+            self.assertEqual(decode_response(unwrap_json(good), paths), response)
+        for bad in (raw + b" extra", b"intro " + raw, raw + b"\n" + raw, raw[:-1],
+                    raw.replace(b"json", b"python"), raw + b" " * 65536,
+                    raw.replace(b'"kind":', b'"kind":"edit","kind":'), raw.replace(b'tools/', b'../')):
+            with self.subTest(prefix=bad[:20]), self.assertRaises(ValueError):
+                decode_response(unwrap_json(bad), paths)
+
+
 class Worker:
     def __init__(self, root, replies):
         self.identity = {"origin_digest": sha(str(root).encode()), "model": "fixture-qwen"}
@@ -31,7 +57,9 @@ class Worker:
 
     def generate(self, prompt, seed, output, timeout, lease):
         self.prompts.append(prompt)
-        body = {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(next(self.replies))}}]}
+        reply = next(self.replies)
+        text = reply if isinstance(reply, str) else json.dumps(reply)
+        body = {"choices": [{"finish_reason": "length" if reply is None else "stop", "message": {"content": text}}]}
         save_receipt(output, {"status": "received", "body": json.dumps(body)})
 
 
@@ -50,7 +78,7 @@ class ImplementTests(unittest.TestCase):
         self.ancestor = git(self.checkout, "rev-parse", "HEAD")
         self.enterContext(patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root / "state")}))
 
-    def plan(self, *, review="mechanical", final_output="ok\n"):
+    def plan(self, *, review="mechanical", final_output="ok\n", predecessor=False):
         checks = self.checkout / ".hybrid/checks"
         checks.mkdir(parents=True)
         for check, expected in (("task", "ok\n"), ("release", final_output)):
@@ -64,6 +92,15 @@ class ImplementTests(unittest.TestCase):
                            "write_paths": ["tools/say.py"], "checks": ["task"]}],
                 "checks": [{"id": check, "profile": "python-cli", "fixture": f".hybrid/checks/{check}.json",
                             "covers": ["A1"]} for check in ("task", "release")]}
+        if predecessor:
+            data["tasks"][0]["context"] = ["first.py"]
+            data["tasks"].insert(0, {"id": "first", "objective": "Print ok.", "context": [],
+                                     "write_paths": ["first.py"], "checks": ["first"]})
+            data["checks"].append({"id": "first", "profile": "python-cli", "fixture": ".hybrid/checks/first.json",
+                                   "covers": ["A1"]})
+            (checks / "first.json").write_text(json.dumps({"entrypoint": "first.py", "cases": [
+                {"id": "first", "args": [], "stdin": "", "stdout": "ok\n", "stderr": "", "exit": 0},
+            ]}))
         (self.checkout / ".hybrid/plan.json").write_text(json.dumps(data), encoding="utf-8")
         (self.checkout / "design.md").write_text("Use the CLI contract.\n", encoding="utf-8")
         git(self.checkout, "add", ".")
@@ -92,6 +129,92 @@ class ImplementTests(unittest.TestCase):
         self.assertTrue((work / "verified/tools/say.py").exists())
         self.assertNotIn("publication", result)
         self.assertEqual(git(self.remote, "rev-parse", "refs/heads/main"), base)
+        with self.assertRaisesRegex(ValueError, "Retry requires"):
+            implement(self.checkout, "main", None, True, self.unexpected_worker, retry_blocked=True)
+
+    def test_format_retries_keep_failing_check_and_three_candidate_slots(self):
+        self.plan()
+        worker = Worker(self.root, [create("tools/say.py", "print('oops')\n"), None, "{} unsolicited text",
+                                    replace("oops", "almost"), fenced(replace("almost", "ok"))])
+        work, row = implement(self.checkout, "main", None, True, lambda: worker)
+        self.assertEqual(row["state"], "PUBLISHED")
+        self.assertEqual([a["status"] for a in row["attempts"]], ["failed", "rejected", "rejected", "failed", "passed"])
+        self.assertIn("task/result", worker.prompts[3])
+        self.assertIn("Malformed worker JSON", worker.prompts[3])
+        report = (work / "report.md").read_text()
+        self.assertIn("Completion hit the output token limit", report)
+        self.assertIn("Extra data at line 1, column 4.", report)
+        self.assertNotIn("unsolicited", report)
+        self.assertIn("Attempt 1 · task 0/1", report)
+        self.assertIn("Attempt 5 · task 1/1 · JSON fence removed", report)
+        self.assertNotIn("oops", report)
+
+    def test_legacy_fenced_reply_recovers_with_no_calls_and_no_lost_predecessor(self):
+        self.plan(predecessor=True)
+        worker = Worker(self.root, [create("first.py", "print('ok')\n"), create("tools/say.py", "print('no')\n"),
+                                    replace("no", "almost"), fenced(replace("almost", "ok"))])
+        with patch("hybrid_coder.implement.LIMITS", LEGACY_LIMITS):
+            work, old = implement(self.checkout, "main", None, True, lambda: worker)
+        self.assertEqual((old["state"], old["tasks_done"]), ("BLOCKED", ["first"]))
+        self.assertIn("ERROR: say · invalid edit response · Malformed worker JSON.", (work / "report.md").read_text())
+        with self.assertRaisesRegex(ValueError, "controller changed"):
+            implement(self.checkout, "main", None, True, self.unexpected_worker, retry_blocked=True)
+        controller_digest = sha(json.dumps(old["binding"]["controller"], sort_keys=True).encode())
+        reply = work / "attempt-04/reply.json"
+        raw = reply.read_bytes()
+        with patch("hybrid_coder.plan_recovery.LEGACY_CONTROLLER", controller_digest):
+            reply.write_bytes(raw + b" ")
+            with self.assertRaisesRegex(ValueError, "reply changed"):
+                implement(self.checkout, "main", None, True, self.unexpected_worker, retry_blocked=True)
+            self.assertEqual(read_record(work), old)
+            reply.write_bytes(raw)
+            with patch("hybrid_coder.implement.run_checks", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                implement(self.checkout, "main", None, True, self.unexpected_worker, retry_blocked=True)
+        _, result = implement(self.checkout, "main", None, True, self.unexpected_worker, retry_blocked=True)
+        self.assertEqual(result["state"], "PUBLISHED")
+        self.assertEqual(result["tasks_done"], ["first", "say"])
+        self.assertEqual(len(result["recoveries"]), 1)
+        self.assertEqual(result["submissions"], 4)
+        self.assertEqual(result["attempts"][:3], old["attempts"][:3])
+        self.assertEqual(result["recoveries"][0]["previous_feedback"], old["attempts"][3]["feedback"])
+        self.assertEqual(reply.read_bytes(), raw)
+        self.assertEqual(result["publication"]["attempts"], 1)
+        self.assertEqual(result["final_checks"]["first"]["passed"], 1)
+
+    def test_explicit_retry_preserves_verified_tasks_and_uses_latest_candidate(self):
+        self.plan(predecessor=True)
+        worker = Worker(self.root, [create("first.py", "print('ok')\n"), create("tools/say.py", "print('one')\n"),
+                                    replace("one", "two"), replace("two", "three"), replace("three", "ok")])
+        work, old = implement(self.checkout, "main", None, True, lambda: worker)
+        self.assertEqual((old["state"], old["outcome"]), ("BLOCKED", "failed"))
+        self.assertIn("ERROR: say · task 0/1 · task/result output mismatch", (work / "report.md").read_text())
+        self.assertEqual(implement(self.checkout, "main", None, True, self.unexpected_worker)[1], old)
+        with patch("hybrid_coder.m2.time.time", return_value=old["started_at"] + 3600):
+            _, result = implement(self.checkout, "main", None, True, lambda: worker, retry_blocked=True)
+        self.assertEqual(result["state"], "PUBLISHED")
+        self.assertEqual(result["attempts"][:4], old["attempts"])
+        self.assertEqual(len(worker.prompts), 5)
+        self.assertIn("print('three')", worker.prompts[-1])
+        self.assertIn("task/result", worker.prompts[-1])
+        self.assertEqual(implement(self.checkout, "main", None, True, self.unexpected_worker, retry_blocked=True)[1], result)
+
+    def test_fenced_scope_violation_blocks_recovery(self):
+        self.plan()
+        worker = Worker(self.root, [fenced(create("other.py", "pass"))])
+        _, result = implement(self.checkout, "main", None, True, lambda: worker)
+        self.assertEqual(result["outcome"], "out_of_scope")
+        with self.assertRaisesRegex(ValueError, "Retry requires"):
+            implement(self.checkout, "main", None, True, self.unexpected_worker, retry_blocked=True)
+
+    def test_retry_refuses_moved_remote(self):
+        self.plan()
+        worker = Worker(self.root, ["oops"] * 3)
+        work, old = implement(self.checkout, "main", None, True, lambda: worker)
+        git(self.checkout, "commit", "--allow-empty", "-m", "Advance")
+        git(self.checkout, "push", "origin", "main")
+        with self.assertRaisesRegex(ValueError, "remote moved"):
+            implement(self.checkout, "main", None, True, self.unexpected_worker, retry_blocked=True)
+        self.assertEqual(read_record(work), old)
 
     def test_targeted_review_preserves_verified_candidate_without_pushing(self):
         base = self.plan(review="targeted")

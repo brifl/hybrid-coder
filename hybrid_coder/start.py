@@ -189,7 +189,7 @@ def check_setup(branch, origin, destination):
     return 0
 
 
-def start(repo_url, *, check=False):
+def start(repo_url, *, check=False, retry_blocked=False):
     overrides = ENV_KEYS.intersection(os.environ)
     load_env(ROOT / ".env")
     if overrides:
@@ -219,7 +219,10 @@ def start(repo_url, *, check=False):
             raw = parse_json(git(destination, "show", f"refs/remotes/origin/{branch}:{PLAN_FILE}"), PLAN_FILE)
             milestone = identifier(raw.get("milestone") if isinstance(raw, dict) else None)
             print(f"Starting milestone {milestone} on {branch} with push enabled", flush=True)
-            return subprocess.run([sys.executable, "-B", str(ROOT / "bin/hybrid-coder"), "implement",
-                                   "--branch", branch, "--milestone", milestone, "--push"], cwd=destination).returncode
+            command = [sys.executable, "-B", str(ROOT / "bin/hybrid-coder"), "implement",
+                       "--branch", branch, "--milestone", milestone, "--push"]
+            if retry_blocked:
+                command.append("--retry-blocked")
+            return subprocess.run(command, cwd=destination).returncode
     except GitError as error:
         raise ValueError(f"{error} Check Git access and that origin/{branch} exists. Credentials can be set in .env.") from error

@@ -36,8 +36,22 @@ In the target repository, commit the plan, its design docs, and the check fixtur
 hybrid-coder implement --branch main --push
 ```
 
-The command fetches `origin`, pins the remote commit, and works on private snapshots outside your checkout. It runs each task's checks and sends the first failure back to Qwen for up to three submissions per task within ten minutes. It builds a single commit directly on the pinned base, checks out its exact tree, and runs the full milestone checks on that tree. `--push` authorizes a normal fast-forward of the selected branch when the plan permits mechanical review. Omit `--push` to stop with a verified commit for inspection.
+The command fetches `origin`, pins the remote commit, and works on private snapshots outside your checkout. It runs each task's checks and sends the first failure back to Qwen. It builds a single commit directly on the pinned base, checks out its exact tree, and runs the full milestone checks on that tree. `--push` authorizes a normal fast-forward of the selected branch when the plan permits mechanical review. Omit `--push` to stop with a verified commit for inspection.
 
 The command prints the run directory and the candidate commit. Inspect `candidate.diff` and `record.sqlite3` there, or run `git --git-dir /path/to/run/../objects.git show COMMIT`. Targeted review, failed checks, and a moved remote branch leave the candidate available locally. To resume, repeat the command. Use `--milestone ID` to select a specific saved run or the new milestone on the current remote revision. Use a fresh milestone ID for a changed plan. Completed replies, checks, commits, and confirmed pushes are reused. A generation interrupted before its reply was saved is recorded as uncertain.
+
+## Repair budgets and recovery
+
+Plan tasks allow 16,384 output tokens per call. Each ten-minute round allows three implementation attempts and up to two extra calls for formatting errors, at most five calls in total. Truncated completions and malformed responses use the formatting allowance. An edit that fails to apply counts as an implementation attempt. An out-of-scope edit stops the run immediately. The frozen evaluation budgets are unchanged.
+
+The controller accepts a single JSON object, either bare or inside one complete Markdown fence labeled `json` or left unlabeled. The original 65,536-byte limit, schema, paths, unique anchors and all checks still apply. Any surrounding explanation or second block causes rejection. A formatting error leaves the current source and latest check failure available for repair.
+
+If the report offers recovery after exhaustion, use the [launcher retry](quickstart.md) or run this from the target checkout with direct CLI settings.
+
+```bash
+hybrid-coder implement --branch main --milestone ID --retry-blocked --push
+```
+
+The command verifies the remote pin, snapshots, saved replies and task receipts before starting a fresh round for the failed task. It keeps the earlier attempts. For a compatible run from `a3f2cb5`, it can reprocess the last rejected fenced reply without another model call. This counts as the first attempt of the new round. All milestone checks run on the final commit. Repeat the ordinary launch after an interruption. Scope violations, uncertain requests, failed final checks and a changed remote require separate review.
 
 The [live evidence](plan-to-push-evidence.md) records a Qwen repair, a verified test-remote push, a failed release check, and a repeat with the model endpoint unavailable.

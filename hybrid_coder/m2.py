@@ -14,7 +14,7 @@ from .controller import Journal, artifact
 from .live_worker import completion
 from .m2_profiles import CSV, CSV_VERIFIER, VIBE, expected_baseline, verify, worker_prompt
 from .project001 import PROJECT, ROOT, VERIFIER, load_manifest, sha
-from .workspace import ScopeError, apply_edits, candidate_diff, decode_response, export_base, snapshot, tree_hash
+from .workspace import ScopeError, apply_edits, candidate_diff, decode_response, export_base, snapshot, tree_hash, unwrap_json
 
 
 def safe_run_dir(directory, source=None):
@@ -72,7 +72,7 @@ def reject(journal, attempt, cause, detail):
     journal.save()
 
 
-def apply_reply(journal, attempt, directory, root, approved, allow_create):
+def apply_reply(journal, attempt, directory, root, approved, allow_create, *, allow_fence=False):
     response = directory / "reply.json"
     if not response.is_file():
         attempt.update(status="request_uncertain", ended_at=time.time())
@@ -93,6 +93,11 @@ def apply_reply(journal, attempt, directory, root, approved, allow_create):
         return
     source = root / attempt["source"]
     entries = check_snapshot(source, attempt["source_sha256"])
+    if allow_fence:
+        unwrapped = unwrap_json(proposal)
+        if unwrapped != proposal:
+            attempt["json_fence"] = True
+            proposal = unwrapped
     try:
         reply = decode_response(proposal, approved, approved if allow_create else ())
     except ScopeError:
@@ -100,7 +105,11 @@ def apply_reply(journal, attempt, directory, root, approved, allow_create):
         journal.block("out_of_scope", "Worker requested a path outside the task scope.")
         return
     except ValueError as exc:
-        reject(journal, attempt, "invalid edit response", str(exc))
+        detail = str(exc)
+        error = exc.__cause__
+        if allow_fence and isinstance(error, json.JSONDecodeError):
+            detail += f" {error.msg} at line {error.lineno}, column {error.colno}."
+        reject(journal, attempt, "invalid edit response", detail)
         return
     if reply["kind"] == "blocked":
         attempt.update(status="worker_blocked", ended_at=time.time(), blocker=reply)
@@ -137,21 +146,46 @@ def advance(journal, root, profile, tasks, worker, seed, limits, lease):
                   allow_create=profile == "csv", started_at=record["started_at"] if profile == "vibe" else None)
 
 
+def format_failure(attempt):
+    return (attempt["status"] == "rejected"
+            and attempt["feedback"]["case"] in ("invalid completion", "invalid edit response"))
+
+
+def repair_feedback(attempts):
+    last = attempts[-1]
+    feedback = last["feedback"]
+    if last["status"] == "rejected":
+        # A rejected proposal did not change the candidate. Keep the failing
+        # check visible even after a formatting or anchor error.
+        failure = next((a["feedback"] for a in reversed(attempts) if a["status"] == "failed"), None)
+        if failure:
+            return {**failure, "observed": (failure["observed"] + "\nLast proposal rejected. "
+                                             + feedback["observed"] + " Return one JSON object.")}
+    return feedback
+
+
 def advance_tasks(journal, root, tasks, worker, seed, limits, lease, prompt_for, checks_for, *,
                   allow_create, started_at=None, initial_feedback=None, on_verified=None):
     record = journal.data
     if record["state"] == "BLOCKED":
         return
     finished = record.setdefault("tasks_done", [])
+    formatting = limits.get("format_retries")
     for task in tasks[len(finished):]:
         for_task = [attempt for attempt in record["attempts"] if attempt["task"] == task.id]
+        recovery = next((item for item in reversed(record.get("recoveries", [])) if item["task"] == task.id), None)
         started = started_at if started_at is not None else for_task[0]["started_at"] if for_task else time.time()
-        deadline = started + limits["elapsed_seconds"]
+        deadline = (recovery["started_at"] if recovery else started) + limits["elapsed_seconds"]
         maximum = limits["candidate_submissions"]
         while True:
             last = for_task[-1] if for_task else None
             if last is None or last["status"] in ("rejected", "failed"):
-                if len(for_task) == maximum:
+                current = [a for a in for_task if not recovery or a["number"] >= recovery["first_attempt"]]
+                malformed = sum(map(format_failure, current)) if formatting is not None else 0
+                if formatting is not None and malformed > formatting:
+                    journal.block("rejected", "Formatting retry budget exhausted.")
+                    return
+                if len(current) - malformed >= maximum:
                     journal.block(last["status"], "Submission budget exhausted.")
                     return
                 available = deadline - time.time()
@@ -161,6 +195,8 @@ def advance_tasks(journal, root, tasks, worker, seed, limits, lease, prompt_for,
                 source, digest = current_candidate(record, root)
                 check_snapshot(source, digest)
                 feedback = last["feedback"] if last else initial_feedback
+                if last and formatting is not None:
+                    feedback = repair_feedback(for_task)
                 prompt = prompt_for(task, source, feedback)
                 if len(prompt.encode()) > 56_000:
                     journal.block("input_limit", "Prompt exceeded the local input size limit.")
@@ -176,12 +212,14 @@ def advance_tasks(journal, root, tasks, worker, seed, limits, lease, prompt_for,
                 for_task.append(last)
                 record.update(state="RUNNING", submissions=len(record["attempts"]))
                 journal.save()
-                print(f"Generating {root.name}/{task.id} submission {len(for_task)}", flush=True)
+                label = "model call" if formatting is not None else "submission"
+                print(f"Generating {root.name}/{task.id} {label} {len(for_task)}", flush=True)
                 active_worker.generate(prompt, seed, directory / "reply.json", min(180, available), lease)
 
             directory = root / f"attempt-{last['number']:02d}"
             if last["status"] == "reserved":
-                apply_reply(journal, last, directory, root, task.write_paths, allow_create)
+                apply_reply(journal, last, directory, root, task.write_paths, allow_create,
+                            allow_fence=formatting is not None)
                 if record["state"] == "BLOCKED":
                     return
             if last["status"] == "rejected":

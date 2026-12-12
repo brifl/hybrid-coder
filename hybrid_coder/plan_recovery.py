@@ -1,0 +1,87 @@
+"""Reopen an exhausted plan task without replaying completed model calls."""
+
+import json
+import time
+
+from .controller import Journal
+from .live_worker import completion
+from .m2 import check_snapshot
+from .project001 import sha
+from .workspace import unwrap_json
+
+
+# The last release (a3f2cb5) charged every reply against the three-edit
+# budget. Only migrate this exact controller and the same pinned inputs.
+LEGACY_CONTROLLER = "355820fe7d6c03192c101512b1464535b213a62895d22d5cf9c36116c3f19752"
+LEGACY_LIMITS = {"candidate_submissions": 3, "elapsed_seconds": 600, "automatic_frontier_requests": 0}
+
+
+def retryable(row):
+    return (row["state"] == "BLOCKED" and row.get("outcome") in ("failed", "rejected")
+            and not row.get("commit") and not row.get("verified") and bool(row["attempts"]))
+
+
+def validate_history(row, plan, root):
+    source, digest = root / "base", row["base_sha256"]
+    check_snapshot(source, digest)
+    done = []
+    for number, attempt in enumerate(row["attempts"], 1):
+        directory = root / f"attempt-{number:02d}"
+        if (len(done) >= len(plan.tasks) or attempt["number"] != number
+                or attempt["task"] != plan.tasks[len(done)].id
+                or attempt["source"] != str(source.relative_to(root)) or attempt["source_sha256"] != digest):
+            raise ValueError("Saved attempt does not match the pinned task or candidate.")
+        raw = (directory / "reply.json").read_bytes()
+        if sha(raw) != attempt["reply_sha256"]:
+            raise ValueError("Saved worker reply changed.")
+        if attempt["status"] == "rejected":
+            continue
+        source, digest = directory / "candidate", attempt["candidate_sha256"]
+        check_snapshot(source, digest)
+        checks = attempt["checks"]
+        if (set(checks) != set(plan.tasks[len(done)].checks)
+                or any(result["candidate_sha256"] != digest for result in checks.values())):
+            raise ValueError("Saved check receipts do not match the task and candidate.")
+        if attempt["status"] == "passed" and all(r["status"] == "passed" for r in checks.values()):
+            done.append(attempt["task"])
+        elif attempt["status"] != "failed":
+            raise ValueError("Inconsistent saved task result.")
+    if (done != row["tasks_done"] or len(done) >= len(plan.tasks) or len(row["attempts"]) != row["submissions"]
+            or row["attempts"][-1]["status"] != row["outcome"]):
+        raise ValueError("Inconsistent saved milestone progress.")
+    return raw
+
+
+def recover(database, binding, previous, root, plan):
+    old = previous["binding"]
+    upgraded = old != binding
+    if upgraded and (sha(json.dumps(old["controller"], sort_keys=True).encode()) != LEGACY_CONTROLLER
+                     or old != {**binding, "controller": old["controller"], "limits": LEGACY_LIMITS}):
+        raise ValueError("Pinned inputs or controller changed. Cannot retry this saved task.")
+
+    journal = Journal(database, old)
+    row = journal.data
+    raw = validate_history(row, plan, root)
+    last = row["attempts"][-1]
+    entry = {"task": last["task"], "started_at": time.time(), "first_attempt": last["number"] + 1,
+             "reason": row["reason"], "outcome": row["outcome"]}
+    if upgraded:
+        entry.update(previous_binding=old, previous_worker=row["worker"])
+        row["binding"] = binding
+        if row["worker"].get("max_tokens") == 8192:
+            row["worker"] = {**row["worker"], "max_tokens": binding["limits"]["max_tokens"]}
+
+    # Only the old parser rejected an otherwise usable fenced answer. Use
+    # the original receipt, including its hash, via the normal validation path.
+    if upgraded and last["status"] == "rejected" and last["feedback"]["case"] == "invalid edit response":
+        _, proposal = completion(json.loads(raw))
+        if proposal and unwrap_json(proposal) != proposal:
+            entry.update(first_attempt=last["number"], reused_reply=last["number"],
+                         previous_feedback=last.pop("feedback"), previous_end=last.pop("ended_at"))
+            last["status"] = "reserved"
+            print(f"Rechecking saved reply {last['number']} without a new model call.", flush=True)
+    row.setdefault("recoveries", []).append(entry)
+    row["state"] = "RUNNING"
+    row.pop("reason")
+    row.pop("outcome")
+    return journal

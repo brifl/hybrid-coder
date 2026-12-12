@@ -1,16 +1,41 @@
 """Summarize saved milestone receipts without contacting Git or the worker."""
 
 import os
+import re
 import shlex
 
 from .controller import artifact
 from .live_worker import access_hint
+from .plan_recovery import retryable
 
 
 def red(message, stream):
     if stream is not None and stream.isatty() and not os.environ.get("NO_COLOR"):
         return f"\033[1;31m{message}\033[0m"
     return message
+
+
+def attempt_result(attempt):
+    checks = attempt.get("checks", {})
+    parts = [f"{group} {r['passed']}/{r['ran']}" for group, r in checks.items()]
+    if feedback := attempt.get("feedback"):
+        if attempt["status"] == "rejected":
+            parts.append(f"{feedback['case']} · {feedback['observed']}")
+        else:
+            # Omit case inputs and candidate output from terminal and Markdown.
+            detail = feedback["case"].split(" with args", 1)[0]
+            expected = re.match(r"exit (-?\d+),", feedback["expected"])
+            observed = re.match(r"exit (-?\d+),", feedback["observed"])
+            if expected and observed and expected[1] != observed[1]:
+                detail += f" expected exit {expected[1]}, got {observed[1]}"
+            elif expected and observed:
+                detail += " output mismatch"
+            parts.append(detail)
+    if not parts:
+        parts.append(attempt["status"])
+    if attempt.get("json_fence"):
+        parts.append("JSON fence removed")
+    return " · ".join(parts)
 
 
 def summarize(root, row, *, terminal=None):
@@ -34,6 +59,9 @@ def summarize(root, row, *, terminal=None):
         "PUSH_BLOCKED": "Git did not confirm publication of the verified commit.",
     }.get(state)
     if reason:
+        if retryable(row):
+            last = attempts[-1]
+            reason = f"{last['task']} · {attempt_result(last)} · {reason}"
         lines.append(red(f"ERROR: {reason}", terminal))
         if hint := access_hint(reason):
             lines.append(hint)
@@ -44,11 +72,16 @@ def summarize(root, row, *, terminal=None):
         lines.append(f"Last observed remote head: `{remote}`")
     if commit := row.get("commit"):
         lines.append(f"Candidate commit: `{commit}`")
-    lines.extend(("", f"Verified tasks: {len(done)}/{len(tasks)} · Model submissions: {row['submissions']} · Push attempts: {pushes}"))
+    lines.extend(("", f"Verified tasks: {len(done)}/{len(tasks)} · Model calls: {row['submissions']} · Push attempts: {pushes}"))
     for task in tasks:
         entries = [attempt for attempt in attempts if attempt["task"] == task]
         result = "verified" if task in done else entries[-1]["status"] if entries else "pending"
-        lines.append(f"- `{task}` — {result}, {len(entries)} submission(s)")
+        lines.append(f"- `{task}` — {result}, {len(entries)} model call(s)")
+        for index, entry in enumerate(entries, 1):
+            lines.append(f"  - Attempt {index} · {attempt_result(entry)}")
+    for entry in row.get("recoveries", []):
+        detail = f"Reused saved reply {entry['reused_reply']}." if "reused_reply" in entry else "New repair round."
+        lines.append(f"Recovery for `{entry['task']}` · {detail}")
     if check := row.get("current_check"):
         if state in ("CHECKING", "INTERRUPTED"):
             lines.append(f"Last started check: `{check}`")
@@ -56,10 +89,6 @@ def summarize(root, row, *, terminal=None):
         lines.extend(("", "Final check receipts"))
         for group, result in row["final_checks"].items():
             lines.append(f"- `{group}` — {result['passed']}/{result['ran']} passed")
-    first_failure = next((attempt["feedback"] for attempt in attempts if "feedback" in attempt), None)
-    if first_failure:
-        case = first_failure["case"].split(" with args", 1)[0]
-        lines.extend(("", f"First task failure: {case}."))
     if final_failure := row.get("first_final_failure"):
         lines.extend(("", f"Final failure: {final_failure['case'].split(' with args', 1)[0]}."))
     retry = (f"Repeat your original start script command to reuse `.env`. "
@@ -76,6 +105,14 @@ def summarize(root, row, *, terminal=None):
         "INTERRUPTED": f"{retry} Completed task receipts will be reused.",
         "PUBLISHED": "The remote confirmed the verified commit.",
     }
+    if retryable(row):
+        instruction = (f"To retry this task and keep verified tasks, run `{resume} --retry-blocked` "
+                       "from the target checkout.")
+        if row.get("push_requested"):
+            instruction = ("To retry this task and keep verified tasks, use "
+                           "`./hybrid-coder-start.sh --retry-blocked REPO_URL` with the original URL. "
+                           f"For direct CLI use `{resume} --retry-blocked`.")
+        recovery["BLOCKED"] = instruction
     lines.extend(("", recovery.get(state, f"Resume with `{resume}` if the launch has stopped."), "", f"Run records: {root}"))
     if (root / "candidate.diff").exists():
         lines.append("Candidate diff: `candidate.diff`")
