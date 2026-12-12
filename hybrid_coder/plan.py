@@ -126,7 +126,11 @@ def fixture(base, relative):
     path = path_name(relative)
     if not path.startswith(".hybrid/checks/"):
         raise ValueError("Trusted CLI fixtures must be under .hybrid/checks/.")
-    spec = fields(parse_json(read_pinned(base, path), path), "entrypoint cases")
+    return cli_fixture(parse_json(read_pinned(base, path), path))
+
+
+def cli_fixture(spec):
+    fields(spec, "entrypoint cases")
     entry = path_name(spec["entrypoint"])
     if entry.split("/")[0].casefold() == ".hybrid" or not entry.endswith(".py"):
         raise ValueError("Choose a Python file outside the plan directory for the CLI check.")
@@ -295,7 +299,7 @@ def validate_receipt(group, profile, digest, result, *, partial=False):
         raise ValueError(f"Incomplete or inconsistent result for {group}.")
 
 
-def run_checks(journal, plan, target, digest, groups, results, deadline):
+def run_checks(journal, plan, target, digest, groups, results, deadline, *, view=None):
     index = len(journal.data.get("tasks_done", []))
     task = plan.tasks[index] if index < len(plan.tasks) else None
     allowed = (*task.context, *task.write_paths) if task else ()
@@ -321,8 +325,17 @@ def run_checks(journal, plan, target, digest, groups, results, deadline):
             if remaining <= 0:
                 journal.block("check_deadline", f"Round deadline expired before {name}.")
                 return False
-            exit_code, stdout, stderr = run_isolated(target, VERIFIER, [profile["entrypoint"], *case["args"]],
-                                                     min(10, remaining), input_data=case["stdin"].encode(), hide_plan=True)
+            started = time.monotonic()
+            if "program" in case:
+                from .brief_tests import run_program
+                exit_code, stdout, stderr = run_program(view or target, case, min(10, remaining))
+            else:
+                entry = case.get("entrypoint", profile["entrypoint"])
+                exit_code, stdout, stderr = run_isolated(view or target, VERIFIER, [entry, *case["args"]],
+                                                         min(10, remaining), input_data=case["stdin"].encode(), hide_plan=True)
+            if journal.data.get("binding", {}).get("mode") == "brief":
+                row = journal.data
+                row["verifier_seconds"] = row.get("verifier_seconds", 0) + time.monotonic() - started
             if exit_code is None:
                 if remaining < 10:
                     journal.block("check_deadline", f"Round deadline expired during {name}.")

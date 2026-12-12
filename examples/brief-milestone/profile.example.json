@@ -1,0 +1,13 @@
+{
+  "identity": "keep-the-generated-identity",
+  "pattern": "*.py",
+  "create": true,
+  "protect": [],
+  "review": "targeted",
+  "examples": false,
+  "checks": [],
+  "regressions": [],
+  "calls": 32,
+  "seconds": 1800,
+  "context": ""
+}

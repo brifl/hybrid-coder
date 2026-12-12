@@ -8,11 +8,12 @@ import sqlite3
 import sys
 import time
 
+from .brief import BRIEF, identity, select_id
 from .controller import Journal, artifact
 from .live_worker import LiveWorker, WorkerError, settings
 from .m2 import advance_tasks, check_snapshot, current_candidate, safe_run_dir
 from .m2_batch import lock
-from .plan import (CODER_GUIDE, LIMITS, PLAN_FILE, VERIFIER, identifier, load_plan, parse_json, prompt_for,
+from .plan import (CODER_GUIDE, LIMITS, VERIFIER, identifier, load_plan, prompt_for,
                    run_checks, validate_receipt)
 from .plan_git import GitError, commit_candidate, fetch_head, git, publish_commit, target_origin
 from .plan_recovery import LEGACY_LIMITS, expired_on_resume, recover, refresh_diagnostic, retryable
@@ -45,19 +46,12 @@ def milestone_for(repo, state, head, selected):
         previous = read_record(state / last)
         if previous and (previous.get("state") != "PUBLISHED" or previous.get("commit") == head):
             return last
-    try:
-        raw = git(repo, "show", f"{head}:{PLAN_FILE}")
-    except GitError as error:
-        raise ValueError(f"Commit and push {PLAN_FILE} to the selected branch. It is missing at {head[:12]}.") from error
-    content = parse_json(raw, PLAN_FILE)
-    if not isinstance(content, dict):
-        raise ValueError("Expected a plan object at the selected revision.")
-    return identifier(content.get("milestone"))
+    return select_id(repo, head)
 
 
 def binding_for(base, plan, origin_key, ref):
     return {"base": base, "milestone": plan.milestone, "origin": origin_key, "branch": ref,
-            "limits": LIMITS, "actor": os.getuid(), "write_paths": plan.write_paths,
+            "limits": LIMITS, "actor": os.getuid(), "write_paths": getattr(plan, "write_paths", []),
             "controller": {path.name: sha(path.read_bytes()) for path in Path(__file__).parent.glob("*.py")},
             "response_sha256": sha(CODER_GUIDE.read_bytes())}
 
@@ -200,12 +194,12 @@ def publish(journal, repo, root, origin, ref, lease):
 
 def branch_state(directory, branch):
     checkout, ref, origin = target_origin(directory, branch)
-    key = sha(json.dumps([origin, ref]).encode())
+    key = identity(origin, ref)
     state_home = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
     return safe_run_dir(state_home / "hybrid-coder/implement" / key, checkout), key, ref, origin
 
 
-def status(directory, branch, milestone):
+def status(directory, branch, milestone, *, effort=None):
     state, _, _, _ = branch_state(directory, branch)
     active = state / "active-milestone"
     if milestone is None and not active.is_file():
@@ -217,6 +211,9 @@ def status(directory, branch, milestone):
         print(f"No saved milestone {selected} for {branch}.")
         return 1
     print(summarize(root, record, terminal=sys.stdout), end="")
+    if effort:
+        from .plan_status import manual_effort
+        print(manual_effort(effort))
     return 0
 
 
@@ -245,6 +242,10 @@ def implement(directory, branch, milestone, authorize_push, worker_factory=None,
         previous = read_record(root)
         progress.resume(previous)
         base = previous["binding"]["base"] if previous else head
+        if git(repo, "ls-tree", base, "--", BRIEF):
+            from .brief_execute import launch
+            return launch(root, repo, key, ref, origin, head, base, previous, progress,
+                          resources, lease, worker_factory, authorize_push)
         if previous and previous.get("state") == "PUBLISHED":
             if head != previous["commit"]:
                 raise ValueError("The remote moved after publication. Keep the published result and use a new milestone ID.")
@@ -271,8 +272,8 @@ def implement(directory, branch, milestone, authorize_push, worker_factory=None,
             raise ValueError(f"Plan {plan.milestone} already has implementation notes. Prepare a fresh milestone ID.")
         database = resources.enter_context(closing(sqlite3.connect(root / "record.sqlite3")))
         binding = binding_for(base, plan, key, ref)
-        upgrade = (previous and previous["attempts"] and not previous.get("verified")
-                   and previous["state"] in ("RUNNING", "CHECKING", "FORMATTING", "IN_REVIEW", "ENVIRONMENT_BLOCKED")
+        upgrade = (previous and previous["attempts"] and previous["state"] != "PUBLISHED"
+                   and previous["state"] in ("RUNNING", "CHECKING", "FORMATTING", "IN_REVIEW", "ENVIRONMENT_BLOCKED", "VERIFIED", "PUSH_BLOCKED")
                    and previous["binding"]["controller"] != binding["controller"] and head == base)
         if recovering or upgrade:
             journal = recover(database, binding, previous, root, plan, upgrade_only=not recovering)

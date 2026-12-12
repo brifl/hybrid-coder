@@ -27,7 +27,13 @@ PRE_NOTES_GUIDE = "cf7d799a61f9d8d685c7b6e86c7a5af4186cf154834c9940080195ade3625
 LEGACY_LIMITS = {"candidate_submissions": 3, "elapsed_seconds": 600, "automatic_frontier_requests": 0}
 
 
+ANCHOR_CONTROLLER = "7aaf76df569099626e8f03a745e3ed8b4a64d2371bf78cd2fb2408fae1daadca"
+PR1_GUIDE = "7f9bf6a4f928d7513cbf10e866998d01b9fa9d7cf9498eb5d1ebac053081228b"
+
+
 def retryable(row):
+    if row.get("binding", {}).get("mode") == "brief":
+        return False
     if row["state"] != "BLOCKED" or row.get("verified") or row.get("publication"):
         return False
     outcome = row.get("outcome")
@@ -106,8 +112,11 @@ def validate_history(row, plan, root, *, resuming, previous_handoff=False):
         if row.get("notes") != plan.notes_path or not (root / "release" / plan.notes_path).is_file():
             raise ValueError("Missing implementation notes in the saved release.")
         row["release_source_sha256"] = digest
+    edits = row["submissions"]
+    if row["binding"].get("mode") == "brief":
+        edits = sum(c["folder"].startswith("attempt-") for c in row["calls"].values())
     if (done != row.get("tasks_done", []) or (final and len(done) != len(plan.tasks))
-            or len(row["attempts"]) != row["submissions"]
+            or len(row["attempts"]) != edits
             or (final and (not resuming or row.get("release_source_sha256") != digest))
             or (not resuming and row["outcome"] in ("failed", "rejected")
                 and row["attempts"][-1]["status"] != row["outcome"])):
@@ -128,17 +137,20 @@ def recover(database, binding, previous, root, plan, *, upgrade_only=False):
         allowed = {LEGACY_CONTROLLER: LEGACY_LIMITS, OPT_IN_CONTROLLER: binding["limits"],
                    AUTO_RETRY_CONTROLLER: binding["limits"], DIRECT_JSON_CONTROLLER: binding["limits"],
                    INTERFACE_CONTROLLER: binding["limits"], DEADLINE_CONTROLLER: binding["limits"],
-                   HANDOFF_CONTROLLER: binding["limits"], RELEASE_CONTROLLER: binding["limits"]}
+                   HANDOFF_CONTROLLER: binding["limits"], RELEASE_CONTROLLER: binding["limits"],
+                   ANCHOR_CONTROLLER: binding["limits"]}
         expected = {**binding, "controller": old["controller"], "limits": allowed.get(digest)}
-        if digest not in (HANDOFF_CONTROLLER, RELEASE_CONTROLLER) and old["response_sha256"] == PRE_NOTES_GUIDE:
+        if digest not in (HANDOFF_CONTROLLER, RELEASE_CONTROLLER, ANCHOR_CONTROLLER) and old["response_sha256"] == PRE_NOTES_GUIDE:
             expected["response_sha256"] = PRE_NOTES_GUIDE
+        if old["response_sha256"] == PR1_GUIDE:
+            expected["response_sha256"] = PR1_GUIDE
         if digest not in allowed or old != expected:
             raise ValueError("Pinned inputs or controller changed. Cannot retry this saved task.")
 
     journal = Journal(database, old)
     row = journal.data
     resuming = row["state"] != "BLOCKED" or row["outcome"] in ("check_deadline", "check_timeout")
-    if upgraded and row.get("commit") and digest not in (HANDOFF_CONTROLLER, RELEASE_CONTROLLER):
+    if upgraded and row.get("commit") and digest not in (HANDOFF_CONTROLLER, RELEASE_CONTROLLER, ANCHOR_CONTROLLER):
         raise ValueError("This saved commit predates release checks. Review it with the original controller.")
     raw = validate_history(row, plan, root, resuming=resuming, previous_handoff=digest == HANDOFF_CONTROLLER)
     last = row["attempts"][-1] if row["attempts"] else None

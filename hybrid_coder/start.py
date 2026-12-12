@@ -14,7 +14,8 @@ from urllib.parse import urlsplit
 from .implement import branch_state, check_environment, read_record
 from .live_worker import LiveWorker, settings
 from .m2_batch import lock, probe
-from .plan import LOG, PLAN_FILE, STATE, identifier, load_plan, parse_json
+from .plan import LOG, STATE
+from .brief import Feature, identity, load_inputs, profile_path, select_id
 from .plan_git import GitError, fetch_head, git, remote_location, target_origin
 from .project001 import ROOT
 from .progress import Progress
@@ -178,14 +179,22 @@ def check_setup(branch, origin, destination):
             with git_credentials():
                 head = fetch_head(repo, existing or origin, f"refs/heads/{branch}")
             export_tree(repo, head, target, 60)
-            plan = load_plan(target, pinned=True)
+            key = identity(existing or origin, f"refs/heads/{branch}")
+            plan = load_inputs(target, key, branch)
             if existing:
                 state, _, _, _ = branch_state(destination, branch)
                 saved = read_record(state / plan.milestone)
                 if saved and head not in (saved["binding"]["base"], saved.get("commit")):
                     raise ValueError(f"Milestone {plan.milestone} is pinned to {saved['binding']['base'][:12]}. "
                                      f"Use a new milestone ID for {head[:12]} on {branch}.")
-            print(f"Plan OK · {plan.milestone} · {head} · {len(plan.tasks)} tasks · review {plan.review}", flush=True)
+            if isinstance(plan, Feature):
+                policy = plan.policy
+                print(f"Brief OK - {plan.milestone} - {head} - review {plan.review}")
+                print(f"Profile {profile_path(key)} - scope {policy['pattern']} - create {policy['create']} - exclude {policy['protect']}")
+                print(f"Mandatory regressions {sum(c['origin']=='regression' for c in plan.checks.values())} groups. "
+                      f"Independent gaps {', '.join(plan.gaps) or 'none'}.")
+            else:
+                print(f"Plan OK · {plan.milestone} · {head} · {len(plan.tasks)} tasks · review {plan.review}", flush=True)
             if (target / plan.notes_path).exists():
                 print("Implementation notes already exist. Review that commit and use a new ID for new work.", flush=True)
         else:
@@ -207,11 +216,7 @@ def launch_plan(origin, destination, branch):
     checkout_origin(origin, destination, branch)
     try:
         ensure_checkout(origin, destination, branch)
-        plan = destination / PLAN_FILE
-        if not plan.is_file():
-            raise ValueError(f"Commit {PLAN_FILE} to {branch} in the target repository first. See docs/plan-to-push.md.")
-        raw = parse_json(git(destination, "show", f"refs/remotes/origin/{branch}:{PLAN_FILE}"), PLAN_FILE)
-        return identifier(raw.get("milestone") if isinstance(raw, dict) else None)
+        return select_id(destination, f"refs/remotes/origin/{branch}")
     except (ValueError, OSError) as error:
         with suppress(ValueError, OSError):
             if checkout_origin(origin, destination, branch):

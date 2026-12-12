@@ -740,6 +740,26 @@ class ImplementTests(unittest.TestCase):
         self.assertEqual((result["state"], result["submissions"]), ("PUBLISHED", 1))
         self.assertIn("Earlier run", (work / "verified" / result["notes"]).read_text())
 
+    def test_verified_pr1_upgrade_publishes_without_rechecking_or_inference(self):
+        from hybrid_coder.plan_recovery import PR1_GUIDE
+        self.plan()
+        worker = Worker(self.root, [create("tools/say.py", "print('ok')")])
+        work, saved = implement(self.checkout, "main", None, False, lambda: worker)
+        self.assertEqual(saved["state"], "VERIFIED")
+        old = saved["binding"]
+        old["controller"]["plan.py"] = "previous-release"
+        old["response_sha256"] = PR1_GUIDE
+        digest = sha(json.dumps(old["controller"], sort_keys=True).encode())
+        with sqlite3.connect(work / "record.sqlite3") as db:
+            db.execute("UPDATE trial SET data=? WHERE id=1", (json.dumps(saved),))
+        with patch("hybrid_coder.plan_recovery.ANCHOR_CONTROLLER", digest), \
+                patch("hybrid_coder.plan.run_isolated", side_effect=AssertionError):
+            _, result = implement(self.checkout, "main", None, True, self.unexpected_worker)
+        self.assertEqual(result["commit"], saved["commit"])
+        self.assertEqual(result["upgrades"], [old])
+        self.assertEqual(result["state"], "PUBLISHED")
+        self.assertEqual(implement(self.checkout, "main", None, True, self.unexpected_worker)[1], result)
+
     def test_handoff_upgrade_keeps_interrupted_final_commit(self):
         self.plan()
         worker = Worker(self.root, [create("tools/say.py", "print( 'ok' )")])

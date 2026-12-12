@@ -8,7 +8,7 @@ from .controller import artifact
 from .live_worker import access_hint, truncated
 from .plan_feedback import failure_pattern
 from .plan_recovery import retryable
-from .progress import blocker_details, case_detail, check_summary, display_state, handoff, short_text
+from .progress import budget_summary, blocker_details, case_detail, check_summary, display_state, handoff, short_text
 
 
 def red(message, stream):
@@ -68,6 +68,23 @@ def summarize(root, row, *, terminal=None):
     resume = command + (" --push" if row.get("push_requested") else "")
     owner, action = handoff(row)
     lines = [f"{state} · {milestone} · {branch}", f"Next up · {owner} · {action}"]
+    if binding.get("mode") == "brief":
+        lines.append(budget_summary(row))
+        lines.append("Independent gaps " + (", ".join(row.get("gaps", [])) or "none"))
+        calls = list(row.get("calls", {}).values())
+        for stage in dict.fromkeys(c["stage"] for c in calls):
+            group = [c for c in calls if c["stage"] == stage]
+            def total(key):
+                return sum(c[key] for c in group) if all(key in c for c in group) else "unknown"
+            lines.append(f"- {stage} - {len(group)} calls, {total('prompt_tokens')} input, "
+                         f"{total('completion_tokens')} output, {sum(c.get('seconds',0) for c in group):.1f}s")
+        lines.append(f"Active {row.get('active_seconds',0):.1f}s - verifier {row.get('verifier_seconds',0):.1f}s")
+        if "plan.json" in row.get("pins", {}):
+            lines.append(f"Plan and coverage by check origin - {root / 'plan.json'}")
+        if digest := row.get("pins", {}).get("worker-tests.json"):
+            lines.append(f"Frozen worker tests - {root / 'worker-tests.json'} - SHA256 {digest}")
+        if row.get("review_hold"):
+            lines.append(row["review_hold"])
     retrying = retryable(row)
     reason = row.get("reason") or {
         "REMOTE_MOVED": "The remote branch changed. Publication stopped to preserve the candidate.",
@@ -160,3 +177,21 @@ def summarize(root, row, *, terminal=None):
 def save_report(root, row):
     artifact(root / "report.md", summarize(root, row).encode())
     return root, row
+
+def manual_effort(path):
+    """Display operator-reported measurements separately from model receipts."""
+    from .plan import fields, parse_json
+
+    values = parse_json(path.read_bytes(), "effort")
+    fields(values, "preparation review corrections abandoned")
+    columns = ("operator_seconds", "frontier_output_tokens")
+    for group in values.values():
+        fields(group, " ".join(columns))
+        if any(v is not None and (type(v) is not int or v < 0) for v in group.values()):
+            raise ValueError("Use nonnegative integer measurements or null for unknown.")
+    lines = ["Manual measurements"]
+    for key in columns:
+        counts = [group[key] for group in values.values()]
+        total = "unknown" if None in counts else sum(counts)
+        lines.append(f"{key} {total}")
+    return "\n".join(lines)
