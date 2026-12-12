@@ -6,6 +6,7 @@ import shutil
 import tempfile
 
 from .m2 import check_snapshot
+from .progress import plain
 from .quality import QualityError, RUFF_VERSION, clean_text
 from .workspace import publish, snapshot, tree_hash
 
@@ -27,10 +28,7 @@ def implementation_notes(plan, row):
         lines.append("")
         if note := attempt.get("documentation"):
             # Render model prose as text, never HTML, images, headings or links.
-            plain = html.escape(" ".join(note.split()), quote=False)
-            for symbol in "\\`*_[]|#!":
-                plain = plain.replace(symbol, "\\" + symbol)
-            lines.append(plain)
+            lines.append(plain(note, limit=1200))
         else:
             lines.append("Earlier run. See the verified checks and source for this task.")
         files = sorted(
@@ -59,13 +57,14 @@ def prepare_release(root, row, plan, candidate, digest):
         raise QualityError("The milestone produced no source changes.")
     release = root / "release"
     formatted = []
+    fixes = {}
     with tempfile.TemporaryDirectory(prefix="release-", dir=root) as tmp:
         stage = Path(tmp) / "tree"
         shutil.copytree(candidate, stage)
         for path in changed:
             file = stage / path
             data = file.read_bytes()
-            clean = clean_text(path, data)
+            clean = clean_text(path, data, fixes=fixes)
             if data != clean:
                 file.write_bytes(clean)
                 formatted.append(path)
@@ -83,8 +82,14 @@ def prepare_release(root, row, plan, candidate, digest):
         with notes.open("xb") as output:
             output.write(implementation_notes(plan, row))
         notes.chmod(0o644)
-        digest = tree_hash(snapshot(stage))
+        release_digest = tree_hash(snapshot(stage))
         publish(stage, release)
-    row["quality"] = {"ruff": RUFF_VERSION, "formatted": formatted, "changed": changed}
+    row["release_source_sha256"] = digest
+    row["quality"] = {
+        "ruff": RUFF_VERSION,
+        "formatted": formatted,
+        "changed": changed,
+        "safe_fixes": fixes,
+    }
     row["notes"] = plan.notes_path
-    return release, digest
+    return release, release_digest

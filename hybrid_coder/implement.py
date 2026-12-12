@@ -12,9 +12,10 @@ from .controller import Journal, artifact
 from .live_worker import LiveWorker, WorkerError, settings
 from .m2 import advance_tasks, check_snapshot, current_candidate, safe_run_dir
 from .m2_batch import lock
-from .plan import CODER_GUIDE, LIMITS, PLAN_FILE, VERIFIER, identifier, load_plan, parse_json, prompt_for, run_checks
+from .plan import (CODER_GUIDE, LIMITS, PLAN_FILE, VERIFIER, identifier, load_plan, parse_json, prompt_for,
+                   run_checks, validate_receipt)
 from .plan_git import GitError, commit_candidate, fetch_head, git, publish_commit, target_origin
-from .plan_recovery import LEGACY_LIMITS, recover, refresh_diagnostic, retryable
+from .plan_recovery import LEGACY_LIMITS, expired_on_resume, recover, refresh_diagnostic, retryable
 from .plan_status import save_report, summarize
 from .project001 import sha
 from .progress import track_run
@@ -131,7 +132,7 @@ def run_milestone(journal, plan, repo, root, worker, lease):
             return
         paths = [*plan.write_paths, plan.notes_path]
         commit = commit_candidate(repo, root, record, release, digest, paths)
-        record.update(commit=commit, final_sha256=digest, final_started_at=time.time())
+        record.update(commit=commit, final_sha256=digest, final_started_at=time.time(), state="IN_REVIEW")
         journal.save()
     result = record.setdefault("final_checks", {})
     target = root / "verified"
@@ -147,6 +148,23 @@ def run_milestone(journal, plan, repo, root, worker, lease):
     record.update(verified=True, verified_at=time.time(), state="IN_REVIEW" if plan.review == "targeted" else "VERIFIED",
                   outcome="review_required" if plan.review == "targeted" else "checks_passed")
     journal.save()
+
+
+def validate_publication(row, plan, repo, root):
+    """Reconcile saved evidence with the Git object even on a later --push."""
+    digest = row["final_sha256"]
+    results = row.get("final_checks", {})
+    if set(results) != set(plan.checks) or row["tasks_done"] != [task.id for task in plan.tasks]:
+        raise ValueError("Cannot publish an incomplete milestone.")
+    for group, receipt in results.items():
+        validate_receipt(group, plan.checks[group], digest, receipt)
+        if receipt["status"] != "passed":
+            raise ValueError("Cannot publish a failed milestone.")
+    check_snapshot(root / "verified", digest)
+    ref = f"refs/hybrid/candidates/{plan.milestone}"
+    if git(repo, "rev-parse", ref).decode().strip() != row["commit"]:
+        raise ValueError("Saved commit differs from the verified candidate reference.")
+    export_tree(repo, row["commit"], root / "verified", 60)
 
 
 def publish(journal, repo, root, origin, ref, lease):
@@ -228,10 +246,11 @@ def implement(directory, branch, milestone, authorize_push, worker_factory=None,
         progress.resume(previous)
         base = previous["binding"]["base"] if previous else head
         if previous and previous.get("state") == "PUBLISHED":
+            if head != previous["commit"]:
+                raise ValueError("The remote moved after publication. Keep the published result and use a new milestone ID.")
             return save_report(root, previous)
-        # Decide once under the run lock. A launch can reopen a saved block,
-        # but cannot reset its own budget or an interrupted round's deadline.
-        recovering = retry_blocked and previous is not None and retryable(previous)
+        # Only a new launch can renew a deadline. Never loop on a timeout.
+        recovering = retry_blocked and previous is not None and (retryable(previous) or expired_on_resume(previous))
         if recovering:
             if head != base:
                 raise ValueError("The remote moved. Saved work is preserved. Use a new milestone ID on the current base.")
@@ -239,24 +258,33 @@ def implement(directory, branch, milestone, authorize_push, worker_factory=None,
             export_tree(repo, base, root / "base", 60)
         elif previous and previous.get("state") == "BLOCKED":
             return save_report(root, previous)
-        if not previous:
+        # A verified run skips run_milestone. Check the pinned plan before
+        # reading the review policy even when only publication remains.
+        if previous and "base_sha256" in previous:
+            check_snapshot(root / "base", previous["base_sha256"])
+        elif not previous:
             export_tree(repo, base, root / "base", 60)
-        plan = load_plan(root / "base")
+        plan = load_plan(root / "base", pinned=True)
         if plan.milestone != selected:
             raise ValueError("Requested milestone is absent from the selected remote revision.")
         if (root / "base" / plan.notes_path).exists():
             raise ValueError(f"Plan {plan.milestone} already has implementation notes. Prepare a fresh milestone ID.")
         database = resources.enter_context(closing(sqlite3.connect(root / "record.sqlite3")))
         binding = binding_for(base, plan, key, ref)
-        if recovering:
-            print(f"Retrying {previous['attempts'][-1]['task']} with a fresh repair budget.", flush=True)
-            journal = recover(database, binding, previous, root, plan)
+        upgrade = (previous and previous["attempts"] and not previous.get("verified")
+                   and previous["state"] in ("RUNNING", "CHECKING", "FORMATTING", "IN_REVIEW", "ENVIRONMENT_BLOCKED")
+                   and previous["binding"]["controller"] != binding["controller"] and head == base)
+        if recovering or upgrade:
+            journal = recover(database, binding, previous, root, plan, upgrade_only=not recovering)
         else:
             journal = open_journal(database, binding, previous, root)
         journal.after_save = progress.update
         row = journal.data
         artifact(state / "active-milestone", (selected + "\n").encode())
         row.setdefault("tasks", [task.id for task in plan.tasks])
+        counts = {name: len(check["cases"]) for name, check in plan.checks.items()}
+        row["final_count"] = sum(counts.values())
+        row["task_counts"] = {task.id: sum(counts[name] for name in task.checks) for task in plan.tasks}
         if "base_sha256" not in row:
             row["base_sha256"] = tree_hash(snapshot(root / "base"))
         row["push_requested"] = authorize_push
@@ -281,7 +309,7 @@ def implement(directory, branch, milestone, authorize_push, worker_factory=None,
                 check_tool()
             run_milestone(journal, plan, repo, root, get_worker, lease)
             if row.get("verified") and plan.review == "mechanical" and authorize_push:
-                check_snapshot(root / "verified", row["final_sha256"])
+                validate_publication(row, plan, repo, root)
                 try:
                     publish(journal, repo, root, origin, ref, lease)
                 except GitError as error:

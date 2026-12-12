@@ -2,6 +2,7 @@
   "entrypoint": "total_duration.py",
   "cases": [
     {"id": "multiple-durations", "args": ["00:59", "01:01", "10:07"], "stdin": "", "stdout": "727\n", "stderr": "", "exit": 0},
-    {"id": "invalid-input-no-partial-total", "args": ["1:02", "bad"], "stdin": "", "stdout": "", "stderr": "invalid duration\n", "exit": 2}
+    {"id": "invalid-input-no-partial-total", "args": ["1:02", "bad"], "stdin": "", "stdout": "", "stderr": "invalid duration\n", "exit": 2},
+    {"id": "empty-sum", "args": [], "stdin": "", "stdout": "", "stderr": "invalid duration\n", "exit": 2}
   ]
 }

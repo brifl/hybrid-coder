@@ -12,7 +12,7 @@ Run a Python milestone from a Linux or WSL terminal. A local model proposes edit
 
 ## Run one milestone
 
-**One-time upgrade for existing WSL installations** — install Ruff with `pipx install ruff==0.14.10`. See [first-time setup](docs/quickstart.md#first-time-only) for prerequisites.
+**One-time WSL setup** — Hybrid Coder uses Ruff 0.14.10. Install it with `pipx install ruff==0.14.10` or follow the [private installation instructions](docs/quickstart.md#first-time-only) to keep another Ruff version for your own projects.
 
 Once the frontier model has committed a new plan, run this from the Hybrid Coder checkout. Replace the URL with your project.
 
@@ -42,7 +42,7 @@ Codex maintains the framework and its tests. Qwen implements features in target 
 
 The human starts the next planning conversation. The controller makes no automatic frontier calls and asks for no per-file approvals.
 
-**Test the whole loop on your workstation** with `./bin/hybrid-coder smoke` from this checkout. It asks your configured model to implement the [two-task example](examples/python-milestone/.hybrid/plan.json), checks the actual release, pushes to a temporary local Git remote and repeats the launch to verify reuse. It leaves your project and GitHub untouched. [See what to inspect](docs/quickstart.md#try-a-real-coding-run).
+**Test the whole loop on your workstation** with `./bin/hybrid-coder smoke` from this checkout. It asks your configured model to implement the [two-task example](examples/python-milestone/.hybrid/plan.json), runs 11 checks on the release, pushes to a temporary local Git remote and repeats the launch to verify reuse. It leaves your project and GitHub untouched. [See what to inspect](docs/quickstart.md#try-a-real-coding-run) and [the WSL validation results](docs/plan-to-push-evidence.md#milestone-handoff-validation).
 
 ## Reference
 

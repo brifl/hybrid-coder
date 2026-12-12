@@ -53,6 +53,9 @@ def repair_notes(feedback, sources):
             yield "Use one JSON object. For edits include kind, documentation and edits at the top level."
     if progress := feedback.get("progress"):
         yield progress
+    if "expected a bytes-like object, int found" in feedback["observed"]:
+        yield ("Iterating a single bytes object yields integers. Check whether a caller expecting chunks "
+               "received raw bytes instead. Compare success and error paths, including shared helpers.")
     if location := feedback.get("location"):
         path, line = location
         lines = sources.get(path, "").splitlines()

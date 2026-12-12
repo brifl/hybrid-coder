@@ -20,6 +20,10 @@ class ScopeError(ValueError):
     pass
 
 
+class UnchangedEdit(ValueError):
+    """All anchors were valid, but the proposal left the source unchanged."""
+
+
 def export_base(source_repo, destination, timeout):
     export_tree(source_repo, BASE, destination, timeout, EXPORT_PATHS)
 
@@ -161,8 +165,8 @@ def replace_spans(original, edits):
         if first_break == -1:
             first_break = normalized.rfind(b"\n", 0, start)
         ending = b"\r\n" if first_break in crlf else b"\n"
-        spans.append((start + bisect_left(crlf, start), end + bisect_left(crlf, end),
-                      after.replace(b"\n", ending)))
+        left, right = start + bisect_left(crlf, start), end + bisect_left(crlf, end)
+        spans.append((left, right, original[left:right] if before == after else after.replace(b"\n", ending)))
     parts = []
     cursor = 0
     for start, end, replacement in sorted(spans):
@@ -188,7 +192,12 @@ def apply_edits(base, base_entries, candidate, edits, *, validate=None):
         else:
             if path not in base_entries:
                 raise ValueError(f"Edit requires an existing file: {path}")
-            replacements[path] = replace_spans((base / path).read_bytes(), changes)
+            original = (base / path).read_bytes()
+            revised = replace_spans(original, changes)
+            if revised != original:
+                replacements[path] = revised
+    if not replacements:
+        raise UnchangedEdit("Candidate diff must contain only approved file content changes.")
     if validate:
         for path, data in replacements.items():
             validate(path, data)

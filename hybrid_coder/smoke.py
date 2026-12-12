@@ -12,6 +12,16 @@ from .project001 import ROOT
 from .start import load_env
 
 
+EXAMPLE_FILES = (
+    ".gitignore",
+    ".hybrid/plan.json",
+    ".hybrid/checks/convert.json",
+    ".hybrid/checks/sum.json",
+    ".hybrid/checks/release.json",
+    "docs/durations.md",
+)
+
+
 def smoke():
     load_env(ROOT / ".env")
     # This subcommand runs in its own CLI process. Only local Git transports are allowed.
@@ -24,19 +34,17 @@ def smoke():
     checkout, remote = root / "example", root / "remote.git"
     print(f"Local example and evidence · {root}", flush=True)
     print(f"Follow progress · {checkout / STATE}", flush=True)
-    shutil.copytree(ROOT / "examples/python-milestone", checkout)
+    example = ROOT / "examples/python-milestone"
+    for path in EXAMPLE_FILES:
+        source = example / path
+        if source.resolve() != source or not source.is_file():
+            raise ValueError(f"Missing or unsafe smoke fixture {path}.")
+        (checkout / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, checkout / path)
     git(root, "init", "--bare", "--template=", "--initial-branch=main", str(remote))
     git(checkout, "init", "--template=", "--initial-branch=main")
     git(checkout, "remote", "add", "origin", str(remote))
-    git(
-        checkout,
-        "add",
-        "--",
-        ".gitignore",
-        ".hybrid/plan.json",
-        ".hybrid/checks",
-        "docs/durations.md",
-    )
+    git(checkout, "add", "--", *EXAMPLE_FILES)
     git(
         checkout,
         "-c",
@@ -51,14 +59,19 @@ def smoke():
     git(checkout, "push", "origin", "main")
     run, row = implement(checkout, "main", None, True)
     if show_outcome(run, row):
+        print(
+            f"Smoke stopped. Inspect {run / 'report.md'} and {checkout / STATE}. "
+            "The resume instructions apply to persistent projects. Another smoke starts fresh."
+        )
         return 1
     head = git(remote, "rev-parse", "main").decode().strip()
-    paths = set(git(remote, "ls-tree", "-r", "--name-only", "main").decode().splitlines())
+    paths = set(git(remote, "diff", "--name-only", "main^", "main").decode().splitlines())
     if (
         row["state"] != "PUBLISHED"
         or head != row["commit"]
-        or not {"duration.py", "total_duration.py", row["notes"]} <= paths
-        or paths.intersection({LOG, STATE})
+        or git(remote, "rev-parse", "main^").decode().strip() != row["binding"]["base"]
+        or row["publication"]["attempts"] != 1
+        or paths != {"duration.py", "total_duration.py", row["notes"]}
         or git(checkout, "status", "--porcelain")
         or "Next up · Frontier" not in (checkout / STATE).read_text(encoding="utf-8")
     ):
@@ -67,9 +80,19 @@ def smoke():
     def unexpected_worker():
         raise ValueError("Replaying a published milestone attempted another model call.")
 
+    log = checkout / LOG
+    before = log.read_bytes() if log.exists() else b""
+    git(checkout, "pull", "--ff-only", "origin", "main")
     _, replay = implement(checkout, "main", None, True, unexpected_worker)
-    if replay != row or git(remote, "rev-parse", "main").decode().strip() != head:
+    if (
+        replay != row
+        or git(remote, "rev-parse", "main").decode().strip() != head
+        or git(checkout, "rev-parse", "HEAD").decode().strip() != head
+        or git(checkout, "status", "--porcelain")
+        or (log.read_bytes() if log.exists() else b"") != before
+    ):
         raise ValueError("Replay changed the saved result or remote revision.")
+    print(f"Diagnostics · {log}" if log.exists() else "No diagnostic events recorded.")
     print(f"Behavior notes · {run / 'verified' / row['notes']}")
     print("Smoke passed. Local push confirmed. Replay reused the result with no new model call.")
     return 0

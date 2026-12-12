@@ -53,3 +53,13 @@ The final commit `8be091a3b9ec17bd14f20226e5b22e689168f78b` passed 7/7 cases in 
 | `gallery-launch-ghyn19ns` | 4/5 → 5/5 | 704, 93 | `831aa678` |
 
 The last run exercised the one-argument launcher twice, starting with the previous controller installed. The first repair prompt was 46,593 bytes. Qwen fixed the callback and response body, then corrected method handling after seeing `AssertionError: 404 != 405`. No extra launch was needed for the second repair. The repeat updated the checkout without another generation or push. These related fixtures measure recovery from a known fault. They do not estimate success on unrelated applications.
+
+## Recovery after an expired round
+
+**Scripted setup.** In a disposable station directory project, controller `d4ab7c9` verified four tasks. The fifth passed 3/5 cases and then proposed an unchanged edit. Codex supplied the seven scripted replies and advanced the test clock to reproduce `Time budget expired before generation`. Repeating the launch on the old controller left the task blocked.
+
+**Live Qwen repair.** After the launcher updated the controller, `--no-retry-blocked` preserved the block. One ordinary launch reused all seven receipts. Qwen fixed a shared WSGI error response in one call using 74 output tokens. The task passed 5/5 and the final commit passed 9/9. The local bare remote received one push of `4f42e08fb5c8746b1f51357864bce5d3a4c6f33f`. A repeat with the model endpoint unavailable returned the identical saved record.
+
+**Second rehearsal.** With the final publication safeguards installed, a separate run reproduced the timeout after three checked candidates scored 3/5. The last saved attempt was a failure instead of a rejected edit. One live repair used 60 output tokens. All 9/9 final cases passed, the test remote received one push of `85be1e47d53f94bcbbaa66d2350ab04ce0e9091d`, and the offline repeat reused the result.
+
+The fixtures, receipts and local test remotes are in `deadline-recovery-6tpnpmai` and `deadline-recovery-pw82eqsa` under `$HOME/hybrid-coder-evaluations` in WSL. Only the two repairs used live generation.

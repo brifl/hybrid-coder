@@ -6,12 +6,13 @@ import unittest
 from unittest.mock import patch
 
 import test_implement as fixtures
-from hybrid_coder.implement import implement
+from hybrid_coder.implement import implement, read_record
 from hybrid_coder.live_worker import WorkerError
+from hybrid_coder.plan import load_plan
 from hybrid_coder.plan_git import GitError, publish_commit
 from hybrid_coder.progress import LOG, STATE
 from hybrid_coder.quality import QualityError, clean_text
-from hybrid_coder.start import launch_plan
+from hybrid_coder.start import launch_plan, update_checkout
 from hybrid_coder.smoke import smoke
 from hybrid_coder.workspace import decode_response
 
@@ -91,6 +92,66 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual((event["event"], event["rules"]), ("lint_autofix", ["F401"]))
         self.assertNotIn("import sys", fixtures.git(self.remote, "show", "main:tools/say.py"))
 
+    def test_do_not_report_a_fix_that_was_only_previewed(self):
+        self.fixture.plan()
+        self.probe.return_value = (0, b"bad", "")
+        self.launch([fixtures.create("tools/say.py", "import sys\nprint('bad')"), "?", "?", "?"])
+        self.assertNotIn("lint_autofix", self.log.read_text())
+        self.assertIn("Next up · Human", self.state.read_text())
+        self.assertIn("first failure `task/result`", self.state.read_text())
+        self.assertIn("Formatting retry budget exhausted", self.state.read_text())
+        before = self.log.read_bytes()
+        implement(
+            self.checkout, "main", None, True, self.fixture.unexpected_worker, retry_blocked=False
+        )
+        self.assertEqual(self.log.read_bytes(), before)
+        self.probe.return_value = (0, b"ok\n", "")
+        _, row = self.launch([fixtures.replace("bad", "ok")])
+        self.assertEqual(row["publication"]["attempts"], 1)
+        events = [json.loads(line)["event"] for line in self.log.read_text().splitlines()]
+        self.assertEqual(events[-3:], ["recovery_started", "recovered", "lint_autofix"])
+
+    def test_notes_and_status_sanitize_model_prose(self):
+        self.fixture.plan()
+        answer = fixtures.create("tools/say.py", "print('ok')")
+        answer["documentation"] = (
+            "Prints ok. <img> [read](https://private.invalid/) " + "x" * 450 + " KEY_VALUE."
+        )
+        with patch.dict(os.environ, {"HYBRID_CODER_API_KEY": "KEY_VALUE"}):
+            _, row = self.launch([answer])
+        notes = fixtures.git(self.remote, "show", f"main:{row['notes']}")
+        self.assertNotIn("KEY_VALUE", notes)
+        self.assertNotIn("private.invalid", notes)
+        self.assertNotIn("<img>", notes)
+        self.assertIn("x" * 450, notes)
+
+    def test_relaunch_on_advanced_remote_never_claims_the_old_sha_is_current(self):
+        self.fixture.plan()
+        root, row = self.launch([fixtures.create("tools/say.py", "print('ok')")])
+        fixtures.git(self.checkout, "pull", "--ff-only", "origin", "main")
+        fixtures.git(self.checkout, "commit", "--allow-empty", "-m", "Advance after publication")
+        fixtures.git(self.checkout, "push", "origin", "main")
+        with self.assertRaisesRegex(ValueError, "remote moved after publication"):
+            self.launch([])
+        self.assertEqual(read_record(root), row)
+        self.assertIn("new milestone ID", self.state.read_text())
+        self.assertIn("Next up · Frontier", self.state.read_text())
+
+    def test_push_error_preserves_commit_and_reports_actionable_handoff(self):
+        self.fixture.plan()
+        with patch(
+            "hybrid_coder.implement.publish_commit", side_effect=GitError("Git push failed")
+        ):
+            root, row = self.launch([fixtures.create("tools/say.py", "print('ok')")])
+        for path in (self.state, root / "report.md"):
+            self.assertIn("Next up · Human", path.read_text())
+            self.assertIn("Git push failed", path.read_text())
+        _, result = self.launch([])
+        self.assertEqual(result["commit"], row["commit"])
+        self.assertEqual(result["state"], "PUBLISHED")
+        self.assertEqual(result["publication"]["attempts"], 2)
+        self.assertEqual(self.worker.prompts, [])
+
     def test_lost_ack_logged_even_when_remote_confirms_push(self):
         self.fixture.plan()
 
@@ -124,9 +185,15 @@ class HandoffTests(unittest.TestCase):
         self.probe.side_effect = [(0, b"bad", ""), (None, b"", "timeout")]
         _, row = self.launch([fixtures.create("tools/say.py", "print('ok')")])
         self.assertEqual(row["outcome"], "check_timeout")
-        self.assertEqual(row["attempts"][0]["checks"], {})
+        receipt = row["attempts"][0]["checks"]["task"]
+        self.assertEqual((receipt["status"], receipt["passed"], receipt["ran"]), ("checking", 0, 1))
+        self.assertIn("task/result", receipt["failures"][0]["case"])
         self.assertIn("task/result", self.log.read_text())
         self.assertIn("task/timeout", self.log.read_text())
+        self.assertIn("0/2 passed · 1 run, incomplete", self.state.read_text())
+        self.assertIn("Next up · Frontier", self.state.read_text())
+        self.assertEqual(self.launch([])[1], row)
+        self.assertEqual(self.probe.call_count, 2)
 
     def test_missing_documentation_retried_and_scope_protected(self):
         self.fixture.plan()
@@ -141,11 +208,11 @@ class HandoffTests(unittest.TestCase):
     def test_worker_blocker_is_visible_and_redacted(self):
         self.fixture.plan()
         with patch.dict(os.environ, {"GITHUB_TOKEN": "SECRET_VALUE"}):
-            _, row = self.launch(
+            root, row = self.launch(
                 [{"kind": "blocked", "reason": "SECRET_VALUE", "question": "Which timezone?"}]
             )
         self.assertEqual(row["outcome"], "worker_blocked")
-        for path in (self.state, self.log):
+        for path in (self.state, self.log, root / "report.md"):
             self.assertIn("Which timezone?", path.read_text())
             self.assertNotIn("SECRET_VALUE", path.read_text())
 
@@ -164,6 +231,65 @@ class HandoffTests(unittest.TestCase):
         self.assertIn("Human", self.state.read_text())
         self.assertIn("INTERRUPTED", self.log.read_text())
         self.assertEqual(self.launch([])[1]["outcome"], "request_uncertain")
+        self.assertIn("will not be retried", self.state.read_text())
+        self.assertEqual(self.launch([])[1]["submissions"], 1)
+
+    def test_checked_case_survives_interruption_and_final_clock_expiry(self):
+        self.fixture.plan()
+        self.probe.side_effect = [(0, b"ok\n", ""), (0, b"ok\n", ""), KeyboardInterrupt]
+        with self.assertRaises(KeyboardInterrupt):
+            self.launch([fixtures.create("tools/say.py", "print( 'ok' )")])
+        self.assertIn("Final cases · 1/2 passed · 1 run, incomplete", self.state.read_text())
+        self.assertIn("Next up · Human", self.state.read_text())
+        self.probe.side_effect = None
+        with patch("hybrid_coder.plan.time") as clock:
+            clock.time.return_value = 10**12
+            root, partial = self.launch([])
+        self.assertEqual(partial["outcome"], "check_deadline")
+        for path in (self.state, root / "report.md"):
+            self.assertIn("Next up · Human", path.read_text())
+            self.assertIn("resume unfinished checks", path.read_text())
+        self.assertNotEqual(partial["release_source_sha256"], partial["final_sha256"])
+        _, complete = self.launch([])
+        self.assertEqual(self.probe.call_count, 4)
+        self.assertEqual(complete["commit"], partial["commit"])
+        self.assertEqual(complete["publication"]["attempts"], 1)
+        self.assertIn("Final cases · 2/2 passed", self.state.read_text())
+        self.assertIn("Next up · Frontier", self.state.read_text())
+        events = [json.loads(line)["event"] for line in self.log.read_text().splitlines()]
+        self.assertEqual(events, ["INTERRUPTED", "resumed", "BLOCKED", "recovery_started"])
+
+    def test_update_cannot_replace_local_diagnostics_with_tracked_files(self):
+        self.fixture.plan()
+        other = self.fixture.root / "other"
+        fixtures.git(self.fixture.root, "clone", "-b", "main", str(self.remote), str(other))
+        (other / LOG).write_text("remote log")
+        fixtures.git(other, "add", "-f", LOG)
+        fixtures.git(
+            other,
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@localhost",
+            "commit",
+            "-m",
+            "Bad plan",
+        )
+        fixtures.git(other, "push", "origin", "main")
+        (self.checkout / ".git/info/exclude").write_text("/" + LOG + "\n")
+        self.log.write_text("local log\n")
+        with self.assertRaisesRegex(ValueError, "untracked"):
+            update_checkout(self.checkout, "main")
+        self.assertEqual(self.log.read_text(), "local log\n")
+        self.assertEqual(load_plan(self.checkout).milestone, "say")
+        with self.assertRaisesRegex(ValueError, "untracked"):
+            load_plan(other, pinned=True)
+
+    def test_controller_update_keeps_an_explicit_review_branch(self):
+        self.fixture.plan()
+        fixtures.git(self.checkout, "switch", "-c", "review")
+        update_checkout(self.checkout, "main", controller=True)
+        self.assertEqual(fixtures.git(self.checkout, "branch", "--show-current"), "review")
 
     def test_respects_existing_manual_files_and_no_writes_through_symlinks(self):
         self.fixture.plan()
@@ -194,12 +320,10 @@ class HandoffTests(unittest.TestCase):
                 fixtures.create("total_duration.py", "print(727)"),
             ],
         )
-        self.probe.side_effect = [
-            (0, b"125\n", ""),
-            (2, b"", "invalid duration\n"),
-            (0, b"727\n", ""),
-            (2, b"", "invalid duration\n"),
-        ] * 2 + [(0, b"65\n", "")]
+        invalid = (2, b"", "invalid duration\n")
+        convert = [(0, b"125\n", "")] + [invalid] * 6
+        total = [(0, b"727\n", ""), invalid, invalid]
+        self.probe.side_effect = (convert + total) * 2 + [(0, b"65\n", "")]
         self.enterContext(patch.dict(os.environ, {"GITHUB_TOKEN": "fixture"}))
         self.enterContext(patch("hybrid_coder.smoke.load_env"))
         self.enterContext(patch("hybrid_coder.implement.settings"))
@@ -209,7 +333,7 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(len(worker.prompts), 2)
         self.assertEqual(os.environ["GIT_ALLOW_PROTOCOL"], "file")
         self.assertNotIn("GITHUB_TOKEN", os.environ)
-        self.assertEqual(self.probe.call_count, 9)
+        self.assertEqual(self.probe.call_count, 21)
 
     def test_preflight_failure_and_review(self):
         self.fixture.plan(review="targeted")
@@ -236,6 +360,10 @@ class FormattingTests(unittest.TestCase):
             clean_text("a.py", b"print(unknown)")
         with self.assertRaises(QualityError):
             clean_text("a.py", b"def hello(")
+        with self.assertRaisesRegex(QualityError, "null byte"):
+            clean_text("a.py", b"print(1)\x00")
+        with self.assertRaisesRegex(QualityError, "UTF-8"):
+            clean_text("a.py", b"print(1)\xff")
 
     def test_frozen_worker_does_not_accept_milestone_fields(self):
         raw = json.dumps(fixtures.create("new.py", "pass")).encode()

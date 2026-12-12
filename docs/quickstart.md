@@ -8,16 +8,24 @@
 
 **Use that same command to start, resume or retry.** It authorizes a push to `main` after all checks pass if the plan uses `mechanical` review. A `targeted` plan stops for review. No per-file prompts.
 
-If a task ran out of submissions or formatting retries, the next launch keeps verified tasks and grants the blocked task one fresh ten-minute round on the same revision. It continues the milestone if the task passes. An interruption resumes the existing round. Use `--no-retry-blocked` to leave an exhausted task stopped.
+If you see **Time budget expired before generation** or **Submission budget exhausted**, repeat the same command. It gives the blocked task a fresh ten-minute round on the same revision and keeps verified tasks. After an interruption, it reuses saved replies and resumes unfinished checks. Use `--no-retry-blocked` to leave an exhausted task stopped.
 
 If Qwen runs out of output tokens, Hybrid Coder keeps the last complete candidate and requests JSON with thinking off on subsequent calls. No configuration change is needed.
 
 ## First time only
 
-Use WSL2 with Python 3.11 or newer. On Ubuntu, install missing tools with `sudo apt install python3 git bubblewrap util-linux pipx`. Existing installations also need Ruff. The controller checks the version before it asks Qwen for code. It looks on PATH and then in `~/.local/bin`.
+Use WSL2 with Python 3.11 or newer. On Ubuntu, install missing tools with `sudo apt install python3 git bubblewrap util-linux pipx`. Existing installations also need Ruff 0.14.10. The controller checks the version before it asks Qwen for code.
 
 ```bash
 pipx install ruff==0.14.10
+```
+
+If you already use another Ruff or do not use pipx, install the pin privately in WSL instead. Install `python3-venv` if needed. Hybrid Coder looks here first, then on PATH and in `~/.local/bin`. You can leave the environment inactive.
+
+```bash
+pin="$HOME/.local/share/hybrid-coder/ruff-0.14.10"
+python3 -m venv "$pin"
+"$pin/bin/python" -m pip install --only-binary=:all: ruff==0.14.10
 ```
 
 Skip the clone if you already have Hybrid Coder.
@@ -50,13 +58,13 @@ From the Hybrid Coder checkout with your normal `.env`, run this once after an u
 ./bin/hybrid-coder smoke
 ```
 
-This uses your configured model, Bubblewrap, Ruff and Git. Each invocation creates a fresh temporary project and a local bare remote. Only local file transport is enabled for Git. The example asks for a duration converter and a sum command, then checks five final cases. Watch the printed state file and inspect the two task notes in the verified tree.
+This uses your configured model, Bubblewrap, Ruff and Git. Each invocation creates a fresh temporary project and a local bare remote. Only local file transport is enabled for Git. The example checks seven cases for a converter and three for a sum command. It repeats those ten plus an independent integration case on the release commit.
 
-Look for **Smoke passed**. It confirms a local push, the frontier handoff, clean checkout and a replay of the saved result without another model call. Review the note text against the code yourself. A passing check cannot establish whether the prose is accurate. The printed temporary directory contains private evidence and may disappear on restart. This command leaves the controller branch unchanged.
+Look for **Smoke passed**. It confirms one local push, the frontier handoff, a clean fast-forwarded example and a replay with zero additional calls or pushes. In the printed temporary directory, open `example/.hybrid/state.md` and compare `example/docs/implemented/duration-tools.md` with the Python files. The diagnostic log appears only if an event occurred. Review the notes for accuracy. The temporary directory contains private evidence and may disappear on restart. Another smoke command starts fresh.
 
 ## After launch
 
-The launcher updates Hybrid Coder, installs commands in `~/.local/bin` and clones or fast-forwards the target under `/mnt/c/src/`. Override the folder or branch with `HYBRID_CODER_ROOT` or `HYBRID_CODER_BRANCH`. The remote branch's `.hybrid/plan.json` selects the milestone. Use a new milestone ID for the next plan.
+The launcher updates Hybrid Coder on a clean `main` checkout. It keeps an explicitly selected review branch or detached revision. It installs commands in `~/.local/bin` and clones or fast-forwards the target under `/mnt/c/src/`. Override the target folder or branch with `HYBRID_CODER_ROOT` or `HYBRID_CODER_BRANCH`. The remote branch's `.hybrid/plan.json` selects the milestone. Use a new milestone ID for the next plan.
 
 Keep **`.hybrid/state.md` in the target checkout** open in VS Code. Read the heading and the action below it. While Qwen or the controller owns the work, you can leave it running. When the owner is Human or Frontier, follow that action. The UTC time is the last saved step. If the process dies abruptly, a file cannot detect that by itself. Repeat the launch to reconcile the receipts.
 
@@ -72,15 +80,17 @@ cat .hybrid/state.md
 | --- | --- |
 | `PUBLISHED` | The remote confirmed the tested commit. Fast-forward your local target with `git pull --ff-only` on the selected branch. |
 | `IN_REVIEW` | Inspect the saved diff and final checks. Publication is paused. |
+| `INTERRUPTED` | Repeat the same launch. A saved reply or completed check is reused. A request without a saved reply stops for reconciliation. |
 | `ENVIRONMENT_BLOCKED` | Read the red error first. For HTTP 401 or 403 check model access and gateway permissions. Run `--check` again, then repeat the original launch. |
-| `BLOCKED` | If the report says the task exhausted its budget, repeat the original command. Otherwise follow the recovery instructions. |
-| `PUSH_BLOCKED` or `REMOTE_MOVED` | Follow the recovery instructions in the report. Keep the saved run. |
+| `BLOCKED` | Repeat the launch for an exhausted budget or expired round. If a model request is uncertain or an individual case timed out, inspect the saved run before starting new work. |
+| `PUSH_BLOCKED` | Fix Git access and repeat the launch. The controller checks the remote for the tested commit before any further push. |
+| `REMOTE_MOVED` | Keep the saved candidate. Ask the frontier reviewer to reconcile it with the new branch head and prepare a fresh milestone ID. |
 
 Errors are red in a terminal. Redirected output, saved reports and terminals with `NO_COLOR=1` use plain text.
 
 ## Learn from retries
 
-In the target checkout, open `.hybrid/diagnostics.jsonl` after the first issue. Each line is one event. A repair keeps the failure history and adds a `recovered` event. To count events across milestones, run this in the target root.
+In the target checkout, open `.hybrid/diagnostics.jsonl` after the first issue. Each line is one event. A `resumed` event follows an interruption. A `recovery_started` event marks an authorized new round or deadline renewal. A repaired task adds `recovered` when its checks pass. To count events across milestones, run this in the target root.
 
 ```bash
 python3 - <<'PY'

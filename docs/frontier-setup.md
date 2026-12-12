@@ -63,7 +63,7 @@ PY
 
 This first check validates the local files, including uncommitted corrections. Commit or push planning files only with permission. If the changes are still local, report that the remote still has the old plan.
 
-For a new installation follow [the human quickstart](quickstart.md). Use Python 3.11+, Git, Bubblewrap and `prlimit`. Check the configured model only with the approved endpoint. Run this from the Hybrid Coder directory to verify the actual remote version.
+For a new installation follow [the human quickstart](quickstart.md). Use Python 3.11+, Git, Bubblewrap, `prlimit` and Ruff 0.14.10. Check the configured model only with the approved endpoint. Run this from the Hybrid Coder directory to verify the actual remote version.
 
 ```bash
 ./hybrid-coder-start.sh --check "$repo"
@@ -78,7 +78,9 @@ Require exit 0, `Plan OK` with the intended milestone and SHA, `Ruff OK`, `Sandb
 | Missing plan or unexpected SHA | Check the selected branch, remote and whether the design and fixtures are tracked and pushed. A local change is invisible to launch. |
 | `/models` or `/chat/completions` returns 401 or 403 | Run `./hybrid-coder-start.sh --check` in the same WSL shell. Check the API base including `/v1`, optional model bearer key, shell overrides and gateway access for the Hybrid Coder client. Git credentials are separate. Keep authentication and TLS enabled. |
 | Sandbox error | Check WSL2, `bwrap`, `prlimit` and user namespace support. Keep isolation enabled. |
-| Task exhausted its budget | Read the last error and the per-attempt check counts. If the plan is still correct and the remote is unchanged, give the human the [same one-URL command](quickstart.md). It retries automatically. Keep the same milestone ID. |
+| Ruff missing or wrong version | Use the [private pin](quickstart.md#first-time-only) alongside an existing Ruff installation. |
+| Task exhausted its budget or the round deadline expired | If the plan is still correct and the remote is unchanged, give the human the [same one-URL command](quickstart.md). It reuses completed work. Keep the milestone ID. |
+| Individual case timed out or model request uncertain | Inspect the reported case or reconcile the request before starting new work. A round renewal cannot resolve these conditions. |
 | `REMOTE_MOVED` | Preserve the previous run. Reconcile the contract with current remote changes and assign a fresh milestone ID. |
 
 Return the changed paths, remaining ambiguities, validated SHA, milestone, review policy, evidence and any unverified steps. Give the human the single launch command `./hybrid-coder-start.sh REPO_URL` from the Hybrid Coder directory. **Stop here unless separately authorized to run and publish.**
