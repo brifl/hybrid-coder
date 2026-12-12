@@ -23,6 +23,8 @@ Update human-facing milestone status when preparing the next plan. Link to the i
 
 For an integration task, describe the caller's side of the interface. Specify which callback receives which arguments, what the function returns, and how error paths behave. For example, a WSGI application calls `start_response(status, headers)` and returns an iterable of bytes, including on redirects and errors. Give a failing assertion enough public context to identify the operation, such as the request method and route. Leave out private inputs, large payloads and verifier source.
 
+For a database trigger, describe which columns the writer actually updates for each event. For example, a parcel can have `phase` (queued, held) and a nullable `shipped_at`. Shipment sets `shipped_at` while `phase` stays unchanged. Specify what happens on reversal, unrelated edits and combined updates. Include the writer in read-only task context when its implementation is needed. Exercise single-column changes separately so that a combined update cannot mask a missing trigger condition.
+
 ## 2. Make the target commit runnable
 
 Use [the working two-task example](../examples/python-milestone/.hybrid/plan.json), [its contract](../examples/python-milestone/docs/durations.md) and [one fixture](../examples/python-milestone/.hybrid/checks/convert.json). The controller accepts one version 1 Python milestone on the selected remote branch, normally `main`. These are the exact fields.

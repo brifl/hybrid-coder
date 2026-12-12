@@ -22,6 +22,7 @@ DIRECT_JSON_CONTROLLER = "d92433da153674e13aa00404f6800c92e08611db9dd3f5c0aa1c1c
 INTERFACE_CONTROLLER = "3613bc7afaf5d84b936aacba5c607d3479c4736ce4752887bbe528c13ef2ecdc"
 DEADLINE_CONTROLLER = "a47accb0a9f4362d35b2efa8c90a6696323dea181570ff53e9461bfd56fe1204"
 HANDOFF_CONTROLLER = "5f6095d78b021d4638b0097ff3a0fd821c5a326e3b51e0429d4235f8bd185a46"
+RELEASE_CONTROLLER = "4d8de3b3378ee6c6c615ece0745fd3a11934f23274e2617d9a1fda38ce4777e7"
 PRE_NOTES_GUIDE = "cf7d799a61f9d8d685c7b6e86c7a5af4186cf154834c9940080195ade3625f0d"
 LEGACY_LIMITS = {"candidate_submissions": 3, "elapsed_seconds": 600, "automatic_frontier_requests": 0}
 
@@ -127,9 +128,9 @@ def recover(database, binding, previous, root, plan, *, upgrade_only=False):
         allowed = {LEGACY_CONTROLLER: LEGACY_LIMITS, OPT_IN_CONTROLLER: binding["limits"],
                    AUTO_RETRY_CONTROLLER: binding["limits"], DIRECT_JSON_CONTROLLER: binding["limits"],
                    INTERFACE_CONTROLLER: binding["limits"], DEADLINE_CONTROLLER: binding["limits"],
-                   HANDOFF_CONTROLLER: binding["limits"]}
+                   HANDOFF_CONTROLLER: binding["limits"], RELEASE_CONTROLLER: binding["limits"]}
         expected = {**binding, "controller": old["controller"], "limits": allowed.get(digest)}
-        if old["response_sha256"] == PRE_NOTES_GUIDE:
+        if digest not in (HANDOFF_CONTROLLER, RELEASE_CONTROLLER) and old["response_sha256"] == PRE_NOTES_GUIDE:
             expected["response_sha256"] = PRE_NOTES_GUIDE
         if digest not in allowed or old != expected:
             raise ValueError("Pinned inputs or controller changed. Cannot retry this saved task.")
@@ -137,7 +138,7 @@ def recover(database, binding, previous, root, plan, *, upgrade_only=False):
     journal = Journal(database, old)
     row = journal.data
     resuming = row["state"] != "BLOCKED" or row["outcome"] in ("check_deadline", "check_timeout")
-    if upgraded and row.get("commit") and digest != HANDOFF_CONTROLLER:
+    if upgraded and row.get("commit") and digest not in (HANDOFF_CONTROLLER, RELEASE_CONTROLLER):
         raise ValueError("This saved commit predates release checks. Review it with the original controller.")
     raw = validate_history(row, plan, root, resuming=resuming, previous_handoff=digest == HANDOFF_CONTROLLER)
     last = row["attempts"][-1] if row["attempts"] else None

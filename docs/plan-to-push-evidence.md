@@ -46,6 +46,16 @@ Scripted fixtures exercise malformed and unchanged edits, budgets, individual ca
 
 These runs cover the bundled Python CLI example and local Git publication. They do not establish the success rate on other projects, the accuracy of future generated prose or permission to push to a particular hosted target.
 
+## SQLite trigger repair
+
+**Scripted setup.** Two disposable parcel projects started on controller `3ff21d0`. A test fixture supplied three scripted responses per project. One edit anchor failed and two checked candidates scored 3/4. The trigger watched a phase change, while shipment updated a separate timestamp. The old controller stopped without a push. On upgrade, `--no-retry-blocked` preserved each block. A normal retry kept the pinned base, all three receipts and the latest candidate.
+
+**Live Qwen.** Qwen supplied all subsequent edits. In the first rehearsal the initial repair added the timestamp to the watched columns but left the predicate unchanged. The second repair passed. The guidance was then refined to ask whether a single-column update can both fire the trigger and satisfy its conditions. In the second rehearsal Qwen passed on its first repair. Both releases passed 5/5 independent cases covering shipment and reversal, hold, unrelated edits, a missing reminder and a combined transition. Each local bare remote received one implementation commit (`8ee169e` and `b5d549e` respectively). Offline replay preserved the journal and issued no further call or push. Two examples cannot establish a general success rate.
+
+**Budget regression.** A separate scripted test on the updated controller rejected a missing anchor and an ambiguous anchor. The three remaining calls produced two failing candidates and one passing candidate. Another test confirmed that three rejected anchors stop the round without publishing. The controller never guessed an edit location.
+
+**WSL validation.** The complete suite passed 88/88 in 69.156 seconds with the Project 001 source checked out at the pin above. Ruff 0.14.10 lint and the launcher syntax check passed.
+
 ## CSV revision 2
 
 The [new independent regression](../projects/002-task-csv/revision-2/verify.py) ran against a copy of the preserved [M2 candidate](m2-live-evaluation.md). The baseline failed 0/1 with `TypeError` where the API requires `ValueError`. Qwen received that observed failure and repaired `exporter.py` in one submission. The repaired candidate passed the new check 1/1 and the original exporter, CLI, and test stages 4/4, 4/4, and 5/5. The source candidate's snapshot digest was checked before and after the run. The original verifier and M2 records were preserved.
