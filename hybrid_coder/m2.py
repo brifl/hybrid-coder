@@ -15,7 +15,8 @@ from .live_worker import LiveWorker, completion, truncated
 from .m2_profiles import CSV, CSV_VERIFIER, VIBE, expected_baseline, verify, worker_prompt
 from .plan_feedback import check_score, failure_pattern
 from .project001 import PROJECT, ROOT, VERIFIER, load_manifest, sha
-from .workspace import ScopeError, apply_edits, candidate_diff, decode_response, export_base, snapshot, tree_hash, unwrap_json
+from .workspace import (ScopeError, UnchangedEdit, apply_edits, candidate_diff, decode_response, export_base,
+                        snapshot, tree_hash, unwrap_json)
 
 
 MAX_PROMPT_BYTES = 56_000
@@ -132,6 +133,11 @@ def apply_reply(journal, attempt, directory, root, approved, allow_create, *, al
     try:
         digest = apply_edits(source, entries, directory / "candidate", reply["edits"])
     except ValueError as exc:
+        if allow_fence and isinstance(exc, UnchangedEdit):
+            reject(journal, attempt, "unchanged edit",
+                   "No source changed. Return only edits where after actually differs from before.")
+            print("Unchanged edit. Keeping the candidate and using the formatting retry budget.", flush=True)
+            return
         reject(journal, attempt, "edit application", str(exc))
         return
     attempt.update(status="checking", candidate_sha256=digest, checks={})
@@ -162,7 +168,7 @@ def advance(journal, root, profile, tasks, worker, seed, limits, lease):
 
 def format_failure(attempt):
     return (attempt["status"] == "rejected"
-            and attempt["feedback"]["case"] in ("invalid completion", "invalid edit response"))
+            and attempt["feedback"]["case"] in ("invalid completion", "invalid edit response", "unchanged edit"))
 
 
 def repair_feedback(attempts, diagnostics, remaining):
@@ -197,6 +203,17 @@ def generation_options(worker, attempts, repairing):
     return {}
 
 
+def task_window(record, task_id):
+    """First chargeable call and start time of this task's current round."""
+    for entry in reversed(record.get("recoveries", [])):
+        if entry["task"] == task_id:
+            return entry["first_attempt"], entry["started_at"]
+    for attempt in record["attempts"]:
+        if attempt["task"] == task_id:
+            return attempt["number"], attempt["started_at"]
+    return len(record["attempts"]) + 1, None
+
+
 def advance_tasks(journal, root, tasks, worker, seed, limits, lease, prompt_for, checks_for, *,
                   allow_create, started_at=None, initial_feedback=None, on_verified=None):
     record = journal.data
@@ -206,14 +223,15 @@ def advance_tasks(journal, root, tasks, worker, seed, limits, lease, prompt_for,
     formatting = limits.get("format_retries")
     for task in tasks[len(finished):]:
         for_task = [attempt for attempt in record["attempts"] if attempt["task"] == task.id]
-        recovery = next((item for item in reversed(record.get("recoveries", [])) if item["task"] == task.id), None)
-        started = started_at if started_at is not None else for_task[0]["started_at"] if for_task else time.time()
-        deadline = (recovery["started_at"] if recovery else started) + limits["elapsed_seconds"]
+        first, started = task_window(record, task.id)
+        if started_at is not None:
+            started = started_at
+        deadline = (started if started is not None else time.time()) + limits["elapsed_seconds"]
         maximum = limits["candidate_submissions"]
         while True:
             last = for_task[-1] if for_task else None
             if last is None or last["status"] in ("rejected", "failed"):
-                current = [a for a in for_task if not recovery or a["number"] >= recovery["first_attempt"]]
+                current = [a for a in for_task if a["number"] >= first]
                 malformed = sum(map(format_failure, current)) if formatting is not None else 0
                 if formatting is not None and malformed > formatting:
                     reason = "Output retry budget exhausted." if truncated(last) else "Formatting retry budget exhausted."
@@ -266,8 +284,11 @@ def advance_tasks(journal, root, tasks, worker, seed, limits, lease, prompt_for,
             if last["status"] == "rejected":
                 continue
             if not checks_for(directory / "candidate", last["candidate_sha256"], task.checks, last["checks"], deadline):
-                last.update(status=record["outcome"], ended_at=time.time())
-                journal.save()
+                # A round deadline leaves the saved candidate ready for the
+                # next case. Do not turn a completed model call into a timeout.
+                if record["outcome"] != "check_deadline":
+                    last.update(status=record["outcome"], ended_at=time.time())
+                    journal.save()
                 return
             failures = [item for result in last["checks"].values() for item in result["failures"]]
             if failures:

@@ -8,7 +8,7 @@
 
 **Use that same command to start, resume or retry.** It authorizes a push to `main` after all checks pass if the plan uses `mechanical` review. A `targeted` plan stops for review. No per-file prompts.
 
-If a task ran out of submissions or formatting retries, the next launch keeps verified tasks and grants the blocked task one fresh ten-minute round on the same revision. It continues the milestone if the task passes. An interruption resumes the existing round. Use `--no-retry-blocked` to leave an exhausted task stopped.
+If you see **Time budget expired before generation** or **Submission budget exhausted**, repeat the same command. It gives the blocked task a fresh ten-minute round on the same revision and keeps verified tasks. After an interruption, it reuses saved replies and resumes unfinished checks. Use `--no-retry-blocked` to leave an exhausted task stopped.
 
 If Qwen runs out of output tokens, Hybrid Coder keeps the last complete candidate and requests JSON with thinking off on subsequent calls. No configuration change is needed.
 
@@ -52,7 +52,7 @@ cd /mnt/c/src/YOUR_PROJECT
 | `PUBLISHED` | The remote confirmed the tested commit. Fast-forward your local target with `git pull --ff-only` on the selected branch. |
 | `IN_REVIEW` | Inspect the saved diff and final checks. Publication is paused. |
 | `ENVIRONMENT_BLOCKED` | Read the red error first. For HTTP 401 or 403 check model access and gateway permissions. Run `--check` again, then repeat the original launch. |
-| `BLOCKED` | If the report says the task exhausted its budget, repeat the original command. Otherwise follow the recovery instructions. |
+| `BLOCKED` | Repeat the launch for an exhausted budget or expired round. If a model request is uncertain or an individual case timed out, inspect the saved run before starting new work. |
 | `PUSH_BLOCKED` or `REMOTE_MOVED` | Follow the recovery instructions in the report. Keep the saved run. |
 
 Errors are red in a terminal. Redirected output, saved reports and terminals with `NO_COLOR=1` use plain text.

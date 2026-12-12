@@ -42,7 +42,7 @@ The command prints the run directory and the candidate commit. Inspect `candidat
 
 ## Repair budgets and recovery
 
-Plan tasks allow 16,384 output tokens per call. Each ten-minute round allows three implementation attempts and up to two extra calls for formatting errors, at most five calls in total. Truncated completions and malformed responses use the formatting allowance. An edit that fails to apply counts as an implementation attempt. An out-of-scope edit stops the run immediately. The frozen evaluation budgets are unchanged.
+Plan tasks allow 16,384 output tokens per call. Each ten-minute round allows three implementation attempts and up to two extra calls for formatting errors, at most five calls in total. Truncated completions, malformed responses and valid edits that leave all file contents unchanged share the formatting allowance. An invalid anchor counts as an implementation attempt. An out-of-scope edit stops the run immediately. The frozen evaluation budgets are unchanged.
 
 For Qwen repairs and all remaining calls after an output cutoff, the controller requests a JSON object with `chat_template_kwargs.enable_thinking` set to `false`. This leaves the output budget available for edits on servers that honor the request. If such a request returns HTTP 400 or 422, the controller records the failed call and uses standard settings for the rest of that run within the same retry budget. Other models and the M2 evaluation keep their normal requests. A truncated answer is never applied, even if part of it looks like a complete edit.
 
@@ -50,7 +50,14 @@ The controller accepts a single JSON object, either bare or inside one complete 
 
 Repeat the [one-URL launch](quickstart.md) or your original `hybrid-coder implement` command to retry an exhausted task. Both enable `--retry-blocked` by default. Each launch can reopen one saved budget block. If the new round exhausts its budget, the controller stops again. Use `--no-retry-blocked` to keep an exhausted task stopped or `status` to inspect progress without launching.
 
-The command verifies the remote pin, snapshots, saved replies and task receipts before starting a fresh round for the failed task. It keeps the earlier attempts. For a compatible run from `a3f2cb5`, it can reprocess the last rejected fenced reply without another model call. This counts as the first attempt of the new round. All milestone checks run on the final commit. Repeat the ordinary launch after an interruption. Scope violations, uncertain requests, failed final checks and a changed remote require separate review.
+| Where time ran out | What the next launch does |
+| --- | --- |
+| Before a model call, including a saved `Time budget expired before generation` | Opens one fresh round for the current task. A deadline before dispatch adds no model call. |
+| While the controller was stopped between launches | Renews the expired deadline and keeps the round's spent attempts. A saved reply is applied once. |
+| Between check cases or during a case cut short by the round deadline | Renews the check deadline and starts at the first unfinished case. Completed cases remain tied to the candidate digest. Final verification reuses the original commit. |
+| During a model request or after a check received its full ten seconds | Stops for investigation. The launcher cannot safely assume a model request was never sent or a slow case passed. |
+
+The command verifies the remote pin, snapshots, saved replies and task receipts before starting a fresh round for the failed task. It keeps the earlier attempts. For a compatible run from `a3f2cb5`, it can reprocess the last rejected fenced reply without another model call. This counts as the first attempt of the new round. All milestone checks run on the final commit. Before publication the controller confirms complete passing receipts and compares the Git export with the verified snapshot, including on a later `--push`. Scope violations, uncertain requests, failed final checks and a changed remote require separate review.
 
 For long Python errors, repair feedback retains the exception message and the first differing element when available. On upgrade, if an older failure saved only the tail of a long error, the controller can rerun just that case against the same candidate. It saves the new diagnostic separately and keeps the original check record. The diagnostic cannot authorize publication. If the same case now passes on the unchanged candidate, the run stops for review.
 

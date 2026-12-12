@@ -255,30 +255,61 @@ def diagnostic_excerpt(stderr):
     return stderr
 
 
+def validate_receipt(group, profile, digest, result, *, partial=False):
+    """Only completed cases of this pinned group can be reused."""
+    if result.get("candidate_sha256") != digest:
+        raise ValueError("Saved check targets another candidate.")
+    ran, failures = result.get("ran"), result.get("failures")
+    cases = profile["cases"]
+    if (type(ran) is not int or not 0 < ran <= len(cases) or not isinstance(failures, list)
+            or result.get("passed") != ran - len(failures)):
+        raise ValueError(f"Inconsistent case counts for {group}.")
+    names = {f"{group}/{case['id']}" for case in cases[:ran]}
+    for failure in failures:
+        name = failure["case"].split(" with args", 1)[0]
+        if name not in names:
+            raise ValueError(f"Inconsistent failing cases for {group}.")
+        names.remove(name)
+    status = "failed" if failures else "passed"
+    if partial and ran < len(cases):
+        status = "checking"
+    if result.get("status") != status or (not partial and ran < len(cases)):
+        raise ValueError(f"Incomplete or inconsistent result for {group}.")
+
+
 def run_checks(journal, plan, target, digest, groups, results, deadline):
     index = len(journal.data.get("tasks_done", []))
     task = plan.tasks[index] if index < len(plan.tasks) else None
     allowed = (*task.context, *task.write_paths) if task else ()
     for group in groups:
+        profile = plan.checks[group]
+        completed = 0
+        failures = []
         if group in results:
-            if results[group]["candidate_sha256"] != digest:
-                raise ValueError("Saved check targets another candidate.")
-            continue
+            result = results[group]
+            validate_receipt(group, profile, digest, result, partial=True)
+            if result["status"] != "checking":
+                continue
+            completed = result["ran"]
+            failures = list(result["failures"])
         check_snapshot(target, digest)
         journal.data.update(state="CHECKING", current_check=group)
         journal.save()
-        print(f"Checking {group}", flush=True)
-        profile = plan.checks[group]
-        failures = []
-        for case in profile["cases"]:
+        suffix = f" from case {completed + 1}" if completed else ""
+        print(f"Checking {group}{suffix}", flush=True)
+        for ran, case in enumerate(profile["cases"][completed:], completed + 1):
             remaining = deadline - time.time()
+            name = f"{group}/{case['id']}"
             if remaining <= 0:
-                journal.block("check_timeout", f"Time budget expired at {group}/{case['id']}.")
+                journal.block("check_deadline", f"Round deadline expired before {name}.")
                 return False
             exit_code, stdout, stderr = run_isolated(target, VERIFIER, [profile["entrypoint"], *case["args"]],
                                                      min(10, remaining), input_data=case["stdin"].encode(), hide_plan=True)
             if exit_code is None:
-                journal.block("check_timeout", f"Timed out at {group}/{case['id']}.")
+                if remaining < 10:
+                    journal.block("check_deadline", f"Round deadline expired during {name}.")
+                else:
+                    journal.block("check_timeout", f"Timed out at {name}.")
                 return False
             if stderr.startswith(("bwrap:", "prlimit:")) or stderr == "Isolated verifier exceeded its output limit.":
                 journal.block("check_verifier_error", f"The sandbox could not provide valid evidence for {group}/{case['id']}.")
@@ -290,10 +321,13 @@ def run_checks(journal, plan, target, digest, groups, results, deadline):
                 if location := source_location(stderr, allowed):
                     failure["location"] = location
                 failures.append(failure)
+            complete = ran == len(profile["cases"])
+            status = ("failed" if failures else "passed") if complete else "checking"
+            results[group] = {"status": status, "passed": ran - len(failures), "ran": ran,
+                              "failures": list(failures), "candidate_sha256": digest}
+            if not complete:
+                journal.save()
         check_snapshot(target, digest)
-        count = len(profile["cases"])
-        results[group] = {"status": "failed" if failures else "passed", "passed": count - len(failures),
-                          "ran": count, "failures": failures, "candidate_sha256": digest}
         journal.data.pop("current_check", None)
         journal.save()
     return True

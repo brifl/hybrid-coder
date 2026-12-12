@@ -6,6 +6,7 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -16,7 +17,8 @@ from hybrid_coder.plan_feedback import failure_pattern, source_location
 from hybrid_coder.plan_git import publish_commit
 from hybrid_coder.plan_recovery import LEGACY_LIMITS
 from hybrid_coder.project001 import sha
-from hybrid_coder.workspace import decode_response, unwrap_json
+from hybrid_coder.sandbox import run_isolated
+from hybrid_coder.workspace import decode_response, replace_spans, unwrap_json
 
 
 def git(root, *args):
@@ -52,6 +54,10 @@ class FenceTests(unittest.TestCase):
 
 
 class DiagnosticTests(unittest.TestCase):
+    def test_unchanged_multiline_anchor_keeps_mixed_line_endings(self):
+        original = b"a\r\nb\nc"
+        self.assertEqual(replace_spans(original, replace("a\nb\nc", "a\nb\nc")["edits"]), original)
+
     def test_failure_streak_ignores_rejections_and_stops_on_a_different_observation(self):
         def failed(message):
             first = {"case": "cli/main", "expected": "ok", "observed": message}
@@ -180,6 +186,70 @@ class ImplementTests(unittest.TestCase):
         self.assertIn("Attempt 5 · task 1/1 · JSON fence removed", report)
         self.assertNotIn("oops", report)
 
+    def test_no_change_uses_bounded_format_allowance_and_preserves_failure(self):
+        self.plan()
+        worker = Worker(self.root, [create("tools/say.py", "print('bad')\n"), replace("bad", "bad"),
+                                    replace("bad", "wrong"), replace("wrong", "wrong"), replace("wrong", "ok")])
+        work, result = implement(self.checkout, "main", None, True, lambda: worker)
+        self.assertEqual(result["state"], "PUBLISHED")
+        self.assertEqual(result["submissions"], 5)
+        for number in (2, 4):
+            attempt = result["attempts"][number - 1]
+            self.assertEqual(attempt["feedback"]["case"], "unchanged edit")
+            self.assertFalse((work / f"attempt-{number:02d}/candidate").exists())
+            self.assertIn("No source changed", worker.prompts[number])
+            self.assertIn("task/result", worker.prompts[number])
+        self.assertEqual(result["publication"]["attempts"], 1)
+
+    def test_repeated_unchanged_edits_stop_without_publishing(self):
+        base = self.plan()
+        worker = Worker(self.root, [create("tools/say.py", "print('bad')\n")] + [replace("bad", "bad")] * 3)
+        _, row = implement(self.checkout, "main", None, True, lambda: worker)
+        self.assertEqual(row["outcome"], "rejected")
+        self.assertEqual(row["reason"], "Formatting retry budget exhausted.")
+        self.assertEqual(len(worker.prompts), 4)
+        self.assertEqual(git(self.remote, "rev-parse", "main"), base)
+
+    def test_raw_bytes_diagnostic_points_at_shared_response_helper(self):
+        self.plan()
+        source = ("def problem():\n    return '400 Bad Request', [], 'ok'.encode()\n"
+                  "def app(environ, start_response):\n    status, fields, body = problem()\n"
+                  "    start_response(status, fields)\n    return body\n"
+                  "print(b''.join(app({}, lambda *args: None)).decode())\n")
+        worker = Worker(self.root, [create("tools/say.py", source), replace("'ok'.encode()", "['ok'.encode()]")])
+        work, row = implement(self.checkout, "main", None, True, lambda: worker)
+        self.assertEqual(row["state"], "PUBLISHED")
+        self.assertIn("Iterating a single bytes object yields integers", worker.prompts[1])
+        self.assertIn("tools/say.py:2 returns a tuple with raw bytes", worker.prompts[1])
+        self.assertNotIn("bytes-like", (work / "report.md").read_text())
+
+    def test_publication_refuses_inconsistent_receipts_and_substituted_commit(self):
+        base = self.plan()
+        worker = Worker(self.root, [create("tools/say.py", "print('ok')\n")])
+        work, row = implement(self.checkout, "main", None, False, lambda: worker)
+        self.assertEqual(row["state"], "VERIFIED")
+        git(self.checkout, "commit", "--allow-empty", "-m", "Different child of the pinned base")
+        replacement = git(self.checkout, "rev-parse", "HEAD")
+        git(self.checkout, "push", str(work.parent / "objects.git"), "HEAD:refs/heads/other")
+        for changed, error in (({"final_checks": {}}, "incomplete milestone"),
+                               ({"commit": replacement}, "candidate reference")):
+            with sqlite3.connect(work / "record.sqlite3") as db:
+                db.execute("UPDATE trial SET data=? WHERE id=1", (json.dumps(row | changed),))
+            with self.assertRaisesRegex(ValueError, error):
+                implement(self.checkout, "main", None, True, self.unexpected_worker)
+            self.assertEqual(git(self.remote, "rev-parse", "main"), base)
+
+    def test_saved_plan_cannot_bypass_targeted_review_on_a_later_launch(self):
+        base = self.plan(review="targeted")
+        worker = Worker(self.root, [create("tools/say.py", "print('ok')\n")])
+        work, row = implement(self.checkout, "main", None, True, lambda: worker)
+        self.assertEqual(row["state"], "IN_REVIEW")
+        plan = work / "base/.hybrid/plan.json"
+        plan.write_text(plan.read_text().replace("targeted", "mechanical"))
+        with self.assertRaisesRegex(ValueError, "Saved snapshot changed"):
+            implement(self.checkout, "main", None, True, self.unexpected_worker)
+        self.assertEqual(git(self.remote, "rev-parse", "main"), base)
+
     def test_legacy_fenced_reply_recovers_with_no_calls_and_no_lost_predecessor(self):
         self.plan(predecessor=True)
         worker = Worker(self.root, [create("first.py", "print('ok')\n"), create("tools/say.py", "print('no')\n"),
@@ -228,6 +298,152 @@ class ImplementTests(unittest.TestCase):
         self.assertIn("print('three')", worker.prompts[-1])
         self.assertIn("task/result", worker.prompts[-1])
         self.assertEqual(implement(self.checkout, "main", None, True, self.unexpected_worker, retry_blocked=True)[1], result)
+
+    def test_upgrade_after_repair_round_expires_before_a_new_call(self):
+        self.plan(predecessor=True)
+        worker = Worker(self.root, [create("first.py", "print('ok')\n"), create("tools/say.py", "print('one')\n"),
+                                    replace("one", "two"), replace("two", "three"), replace("three", "ok")])
+        work, initial = implement(self.checkout, "main", None, True, lambda: worker)
+        with patch("hybrid_coder.m2.time") as clock:
+            clock.time.return_value = time.time() + 900
+            _, expired = implement(self.checkout, "main", None, True, self.unexpected_worker)
+        self.assertEqual(expired["outcome"], "trial_timeout")
+        self.assertEqual(expired["attempts"], initial["attempts"])
+        self.assertEqual(expired["recoveries"][-1]["first_attempt"], 5)
+        self.assertIn("fresh time budget", (work / "report.md").read_text())
+        self.assertFalse((work / "attempt-05").exists())
+        self.assertEqual(implement(self.checkout, "main", None, True, self.unexpected_worker,
+                                   retry_blocked=False)[1], expired)
+
+        expired["binding"]["controller"]["m2.py"] = "previous"
+        digest = sha(json.dumps(expired["binding"]["controller"], sort_keys=True).encode())
+        with sqlite3.connect(work / "record.sqlite3") as db:
+            db.execute("UPDATE trial SET data=? WHERE id=1", (json.dumps(expired),))
+        with self.assertRaisesRegex(ValueError, "controller changed"):
+            implement(self.checkout, "main", None, True, self.unexpected_worker)
+        with patch("hybrid_coder.plan_recovery.INTERFACE_CONTROLLER", digest):
+            _, resumed = implement(self.checkout, "main", None, True, lambda: worker)
+        self.assertEqual(resumed["state"], "PUBLISHED")
+        self.assertEqual(resumed["attempts"][:4], expired["attempts"])
+        self.assertEqual(len(worker.prompts), 5)
+        self.assertIn("print('three')", worker.prompts[-1])
+        self.assertIn("task/result", worker.prompts[-1])
+        self.assertEqual(resumed["publication"]["attempts"], 1)
+        self.assertEqual(implement(self.checkout, "main", None, True, self.unexpected_worker)[1], resumed)
+
+    def test_deadline_during_discovery_before_first_call(self):
+        self.plan()
+        worker = Worker(self.root, [create("tools/say.py", "print('ok')\n")])
+        with patch("hybrid_coder.m2.time") as clock:
+            clock.time.side_effect = [1000, 1001, 1600]
+            work, expired = implement(self.checkout, "main", None, True, lambda: worker)
+        self.assertEqual((expired["outcome"], expired["attempts"]), ("trial_timeout", []))
+        self.assertIn("say · Time budget expired", (work / "report.md").read_text())
+        _, row = implement(self.checkout, "main", None, True, lambda: worker)
+        self.assertEqual((row["state"], len(worker.prompts)), ("PUBLISHED", 1))
+
+    def test_expiry_before_next_task_does_not_reopen_the_verified_predecessor(self):
+        self.plan(predecessor=True)
+        worker = Worker(self.root, [create("first.py", "print('ok')\n"), create("tools/say.py", "print('ok')\n")])
+        with patch("hybrid_coder.m2.time") as clock:
+            clock.time.return_value = time.time()
+
+            def prepare(plan, task, source, feedback):
+                if task.id == "say":
+                    clock.time.return_value += 900
+                return prompt_for(plan, task, source, feedback)
+
+            with patch("hybrid_coder.implement.prompt_for", side_effect=prepare):
+                work, blocked = implement(self.checkout, "main", None, True, lambda: worker)
+        self.assertEqual(blocked["outcome"], "trial_timeout")
+        self.assertEqual(blocked["tasks_done"], ["first"])
+        self.assertIn("ERROR: say · Time budget expired", (work / "report.md").read_text())
+        _, row = implement(self.checkout, "main", None, True, lambda: worker)
+        self.assertEqual(row["recoveries"][-1]["task"], "say")
+        self.assertEqual((row["state"], row["submissions"]), ("PUBLISHED", 2))
+
+    def test_case_cut_short_by_round_deadline_can_resume_without_another_call(self):
+        self.plan()
+        worker = Worker(self.root, [create("tools/say.py", "print('ok')\n")])
+        with patch("hybrid_coder.plan.time") as clock, patch("hybrid_coder.m2.time") as tasks:
+            tasks.time.return_value = 1000
+            clock.time.return_value = 1599
+            with patch("hybrid_coder.plan.run_isolated", return_value=(None, b"", "timeout")) as check:
+                _, row = implement(self.checkout, "main", None, True, lambda: worker)
+        self.assertEqual(check.call_args.args[3], 1)
+        self.assertEqual(row["outcome"], "check_deadline")
+        _, resumed = implement(self.checkout, "main", None, True, self.unexpected_worker)
+        self.assertEqual((resumed["state"], resumed["submissions"]), ("PUBLISHED", 1))
+
+    def test_expired_check_clock_resumes_next_case_and_keeps_final_commit(self):
+        self.plan()
+        path = self.checkout / ".hybrid/checks/task.json"
+        fixture = json.loads(path.read_bytes())
+        fixture["cases"].append({**fixture["cases"][0], "id": "second", "args": ["second"]})
+        path.write_text(json.dumps(fixture))
+        git(self.checkout, "commit", "-am", "Add a second case")
+        git(self.checkout, "push", "origin", "main")
+        worker = Worker(self.root, [create("tools/say.py", "print('ok')\n")])
+        now = time.time()
+        with patch("hybrid_coder.plan.time") as clock, patch("hybrid_coder.plan.run_isolated", wraps=run_isolated) as check:
+            clock.time.side_effect = [now, now + 900]
+            work, row = implement(self.checkout, "main", None, True, lambda: worker)
+            self.assertEqual(row["outcome"], "check_deadline")
+            self.assertEqual(row["attempts"][0]["checks"]["task"]["ran"], 1)
+            self.assertEqual(check.call_count, 1)
+            clock.time.side_effect = [now, now, now, now + 900]
+            _, partial = implement(self.checkout, "main", None, True, self.unexpected_worker)
+            self.assertEqual(partial["outcome"], "check_deadline")
+            self.assertEqual(partial["tasks_done"], ["say"])
+            self.assertEqual(partial["final_checks"]["task"]["ran"], 2)
+            self.assertNotIn("publication", partial)
+            self.assertEqual(check.call_args_list[1].args[2], ["tools/say.py", "second"])
+            clock.time.side_effect = [now]
+            with patch("hybrid_coder.implement.commit_candidate", side_effect=AssertionError("Repeated commit")):
+                _, result = implement(self.checkout, "main", None, True, self.unexpected_worker)
+        self.assertEqual(check.call_count, 5)
+        self.assertEqual(result["commit"], partial["commit"])
+        self.assertEqual((result["state"], result["publication"]["attempts"]), ("PUBLISHED", 1))
+        self.assertEqual(read_record(work), result)
+
+    def test_individual_case_timeout_is_not_a_round_deadline(self):
+        self.plan()
+        worker = Worker(self.root, [create("tools/say.py", "print('ok')\n")])
+        with patch("hybrid_coder.plan.run_isolated", return_value=(None, b"", "timeout")):
+            _, blocked = implement(self.checkout, "main", None, True, lambda: worker)
+        self.assertEqual(blocked["outcome"], "check_timeout")
+        self.assertEqual(implement(self.checkout, "main", None, True, self.unexpected_worker)[1], blocked)
+
+    def test_expired_interruption_reconciles_reply_and_preserves_spent_calls(self):
+        self.plan()
+        worker = Worker(self.root, [create("tools/say.py", "print('bad')\n"), replace("bad", "worse"),
+                                    replace("worse", "still wrong")])
+        generate = worker.generate
+
+        def pause(*args):
+            generate(*args)
+            if len(worker.prompts) == 2:
+                raise KeyboardInterrupt
+
+        with patch.object(worker, "generate", pause), self.assertRaises(KeyboardInterrupt):
+            implement(self.checkout, "main", None, True, lambda: worker)
+        with patch("hybrid_coder.m2.time.time", return_value=time.time() + 900):
+            _, row = implement(self.checkout, "main", None, True, lambda: worker)
+        self.assertEqual((row["outcome"], row["submissions"]), ("failed", 3))
+        self.assertEqual(row["recoveries"][-1]["first_attempt"], 1)
+        self.assertTrue(row["recoveries"][-1]["clock_only"])
+        self.assertEqual(len(worker.prompts), 3)
+        self.assertIn("print('worse')", worker.prompts[-1])
+
+    def test_expired_interruption_without_a_reply_stays_uncertain(self):
+        self.plan()
+        worker = Worker(self.root, [])
+        with patch.object(worker, "generate", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            implement(self.checkout, "main", None, True, lambda: worker)
+        with patch("hybrid_coder.m2.time.time", return_value=time.time() + 900):
+            _, row = implement(self.checkout, "main", None, True, self.unexpected_worker)
+        self.assertEqual((row["outcome"], row["submissions"]), ("request_uncertain", 1))
+        self.assertEqual(implement(self.checkout, "main", None, True, self.unexpected_worker)[1], row)
 
     def test_upgrade_restores_only_the_clipped_failed_case_before_resuming(self):
         self.plan(predecessor=True)

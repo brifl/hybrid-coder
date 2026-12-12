@@ -19,6 +19,8 @@ def red(message, stream):
 def attempt_result(attempt, diagnostic=None):
     checks = attempt.get("checks", {})
     parts = [f"{group} {r['passed']}/{r['ran']}" for group, r in checks.items()]
+    if any(r["status"] == "checking" for r in checks.values()):
+        parts.append("checks incomplete")
     if truncated(attempt):
         transport = attempt["transport"]
         parts.append("Completion hit the output token limit")
@@ -69,22 +71,24 @@ def summarize(root, row, *, terminal=None):
     command = f"hybrid-coder implement --branch {shlex.quote(branch)} --milestone {shlex.quote(milestone)}"
     resume = command + (" --push" if row.get("push_requested") else "")
     lines = [f"{state} · {milestone} · {branch}"]
+    retrying = retryable(row)
     reason = row.get("reason") or {
         "REMOTE_MOVED": "The remote branch changed. Publication stopped to preserve the candidate.",
         "PUSH_BLOCKED": "Git did not confirm publication of the verified commit.",
     }.get(state)
     if reason:
-        if retryable(row):
-            last = attempts[-1]
-            reason = f"{last['task']} · {attempt_result(last)} · {reason}"
+        task = tasks[len(done)] if len(done) < len(tasks) else None
+        entries = [a for a in attempts if a["task"] == task] if retrying else []
+        if retrying:
+            if row.get("outcome") in ("failed", "rejected") and entries:
+                reason = f"{task} · {attempt_result(entries[-1])} · {reason}"
+            else:
+                reason = f"{task or 'Final checks'} · {reason}"
         lines.append(red(f"ERROR: {reason}", terminal))
-        if retryable(row):
-            task = attempts[-1]["task"]
-            if pattern := failure_pattern([a for a in attempts if a["task"] == task]):
-                lines.append(pattern)
-        if retryable(row) and attempts[-1]["status"] == "rejected":
-            checked = next((a for a in reversed(attempts) if a["task"] == attempts[-1]["task"]
-                            and a["status"] == "failed"), None)
+        if pattern := failure_pattern(entries):
+            lines.append(pattern)
+        if entries and (entries[-1]["status"] == "rejected" or row.get("outcome") == "trial_timeout"):
+            checked = next((a for a in reversed(entries) if a["status"] == "failed"), None)
             if checked:
                 result = attempt_result(checked, diagnostics.get(str(checked["number"])))
                 lines.append(f"Last checked candidate · {result}")
@@ -107,16 +111,21 @@ def summarize(root, row, *, terminal=None):
             lines.append(f"  - Attempt {index} · {result}")
     for entry in row.get("recoveries", []):
         detail = f"Reused saved reply {entry['reused_reply']}." if "reused_reply" in entry else "New repair round."
+        if entry.get("clock_only"):
+            detail = "Renewed the deadline and kept completed work."
+        elif entry.get("outcome") == "trial_timeout":
+            detail = "New repair round after the previous deadline expired."
         if entry.get("diagnostic_checks"):
             detail += " Rechecked the failed case for a clearer diagnostic."
-        lines.append(f"Recovery for `{entry['task']}` · {detail}")
+        lines.append(f"Recovery for `{entry['task'] or 'final checks'}` · {detail}")
     if check := row.get("current_check"):
         if state in ("CHECKING", "INTERRUPTED"):
             lines.append(f"Last started check: `{check}`")
     if row.get("final_checks"):
         lines.extend(("", "Final check receipts"))
         for group, result in row["final_checks"].items():
-            lines.append(f"- `{group}` — {result['passed']}/{result['ran']} passed")
+            suffix = " so far, group incomplete" if result["status"] == "checking" else ""
+            lines.append(f"- `{group}` — {result['passed']}/{result['ran']} passed{suffix}")
     if final_failure := row.get("first_final_failure"):
         lines.extend(("", f"Final failure: {final_failure['case'].split(' with args', 1)[0]}."))
     retry = (f"Repeat your original start script command to reuse `.env`. "
@@ -133,7 +142,10 @@ def summarize(root, row, *, terminal=None):
         "INTERRUPTED": f"{retry} Completed task receipts will be reused.",
         "PUBLISHED": "The remote confirmed the verified commit.",
     }
-    if retryable(row):
+    if retrying and row["outcome"] in ("trial_timeout", "check_timeout", "check_deadline"):
+        recovery["BLOCKED"] = ("Repeat the original launch without extra flags for a fresh time budget. "
+                               "Completed calls and checks will be reused.")
+    elif retrying:
         recovery["BLOCKED"] = ("Repeat the original launch without extra flags to retry this task. "
                                "Verified tasks will be reused.")
     lines.extend(("", recovery.get(state, f"Resume with `{resume}` if the launch has stopped."), "", f"Run records: {root}"))
