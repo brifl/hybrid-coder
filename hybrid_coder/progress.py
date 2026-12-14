@@ -56,6 +56,14 @@ def handoff(row):
         return "Human", "Repeat the launch to reconcile the last step and reuse completed work."
     if state == "PUBLISHED":
         return "Frontier", "Review the published behavior and prepare the next milestone."
+    if state == "IN_REVIEW" and row.get("gaps"):
+        return "Frontier", "Review the diff and supply independent examples for " + ", ".join(row["gaps"]) + "."
+    if state == "IN_REVIEW" and row.get("review_hold"):
+        return "Frontier", row["review_hold"]
+    if state == "RUNNING" and row.get("calls"):
+        return "Qwen", "Complete the local " + row["stage"] + " stage. The controller validates the result."
+    if state == "CHECKING" and row.get("calls"):
+        return "Controller", "Checking the pinned " + row["stage"] + " inputs in isolation."
     if state == "IN_REVIEW":
         return "Frontier", "Review the candidate diff and final checks. Publication is paused."
     if state == "PUSHING" or (state == "VERIFIED" and row.get("push_requested")):
@@ -76,6 +84,10 @@ def handoff(row):
         return "Controller", "Running independent checks on the candidate."
     if state == "BLOCKED":
         outcome = row.get("outcome")
+        if row.get("binding", {}).get("mode") == "brief" and outcome in (
+            "planning", "tests", "failed", "rejected", "budget", "trial_timeout", "check_deadline", "final_checks"
+        ):
+            return "Frontier", "Review the failed stage and its contract. Keep the receipts and use a fresh brief ID for revisions."
         if retryable(row):
             if outcome in ("check_deadline", "check_timeout"):
                 return (
@@ -114,6 +126,9 @@ def handoff(row):
 
 
 def blocker_details(row):
+    if decision := row.get("decision"):
+        yield "Conflict", short_text(decision["reason"])
+        yield "Question", short_text(decision["question"])
     if row.get("attempts") and (blocker := row["attempts"][-1].get("blocker")):
         yield "Worker reason", short_text(blocker["reason"])
         yield "Question", short_text(blocker["question"])
@@ -176,7 +191,24 @@ def attempt_fields(attempt):
     }
 
 
+def budget_summary(row):
+    budget = row["binding"]["budget"]
+    return (f"Brief stage {row.get('stage', 'plan')} / {row.get('focus', 'milestone')} - "
+            f"{budget['calls'] - row['submissions']} calls and "
+            f"{max(0, budget['seconds'] - row.get('active_seconds', 0)):.0f}s left")
+
+
 def errors(row):
+    for index, call in enumerate(row.get("calls", {}).values(), 1):
+        info = {key: call[key] for key in ("stage", "skill_sha256", "prompt_sha256", "status",
+                "seconds", "prompt_tokens", "completion_tokens") if key in call}
+        yield "local_call", dict(info, number=index)
+        if call.get("rejected"):
+            yield "proposal_rejected", dict(info, number=index)
+    for key, checks in row.get("test_baselines", {}).items():
+        for receipt in checks.values():
+            for failure in receipt["failures"]:
+                yield "development_baseline", dict(stage="tests", design=key, **case_detail(failure))
     for index, _ in enumerate(row.get("upgrades", []), 1):
         yield "controller_updated", {"upgrade": index}
     for index, recovery in enumerate(row.get("recoveries", []), 1):
@@ -286,7 +318,11 @@ class Progress:
             f"Tasks verified {len(done)}/{len(tasks)} · Model calls {row.get('submissions', 0)}"
             f" · Push attempts {row.get('publication', {}).get('attempts', 0)}",
         ]
-        if len(done) < len(tasks):
+        if binding.get("mode") == "brief":
+            lines.append(budget_summary(row))
+            if row.get("gaps"):
+                lines.append("Independent coverage missing for " + ", ".join(row["gaps"]))
+        if len(done) < len(tasks) and row.get("stage") not in ("plan", "tests", "baseline"):
             lines.append(f"\nCurrent task · `{tasks[len(done)]}`")
         lines.append("")
         for task in tasks:

@@ -1,0 +1,204 @@
+{
+  "version": 1,
+  "repository": "https://github.com/brifl/setgo.git",
+  "branch_for_local_replays": "main",
+  "external_push": false,
+  "base": {
+    "commit": "434d02b5ccaa36b340f79f2ed68cea43b2148216",
+    "tree": "fb64e7f93eb4db7a96972e565346ff9e5d36bad6",
+    "source_blobs": {
+      "setgo_lists.py": "6b8d1203d9ea54459a0c4861cc00c1735d4c4f73",
+      "setgo_pages.py": "050f750ed787b103a39ab058f8839b0782b7925d",
+      "setgo_store.py": "ba7f382f7d0bb0c5e223b7d3d700197c9e5b9de1",
+      "setgo_tasks.py": "706bfb067a64185e6ce18a36c4a19332c38ff15f",
+      "setgo_web.py": "6b2e4e8ebc403bd8ea31019b5a6a4c37318997e0"
+    },
+    "control_blobs": {
+      ".hybrid/checks/canonical-days.json": "0ab30b403948467367a2d0462d4314c66af445d5",
+      ".hybrid/checks/capture.json": "d7691571ea00dc9d410f5f321c2377067e2e91e0",
+      ".hybrid/checks/cards.json": "0bda088a9b1c332b50eb659faaab7484b3ae6ac3",
+      ".hybrid/checks/choices.json": "8f5cfb6bad89ba785a34a1f55a5e6c535ac791e1",
+      ".hybrid/checks/http-inputs.json": "09ac9e2492bf4e8b23b2eb2fe5268b30782a62a5",
+      ".hybrid/checks/http-next.json": "1b65f93c57d9e4eb52ada14af63832f3ca610ab4",
+      ".hybrid/checks/list-layout.json": "15505a257e58ac98515cdaf5e06406fb9b62eda9",
+      ".hybrid/checks/lists.json": "5b1b041a2422ea3a4d39fb271f3af01388b446b8",
+      ".hybrid/checks/pages.json": "b8863a9b8b41d72a295b223299740775ed13bee7",
+      ".hybrid/checks/tasks.json": "801442f9233770916f94ce272fc661dfe16a1671",
+      ".hybrid/checks/web.json": "a1390db67ef8ea69e7bebc37862f3b5434da43ac",
+      "verification/m1.py": "f3b82333d128979aab48f9e9595a78afb25d7a8d",
+      "verification/m2.py": "cdb6dead27c163dcea5b25275025244c4ea15a4e"
+    }
+  },
+  "evaluation": {
+    "commit": "f5a842e22706b1e501d04acae282064211b06f16",
+    "tree": "52a13ecdcd790d52e121ec03f084163c8085779e",
+    "check_blobs": {
+      ".hybrid/checks/canonical-days.json": "0ab30b403948467367a2d0462d4314c66af445d5",
+      ".hybrid/checks/capture.json": "d7691571ea00dc9d410f5f321c2377067e2e91e0",
+      ".hybrid/checks/cards.json": "0bda088a9b1c332b50eb659faaab7484b3ae6ac3",
+      ".hybrid/checks/choices.json": "8f5cfb6bad89ba785a34a1f55a5e6c535ac791e1",
+      ".hybrid/checks/http-inputs.json": "09ac9e2492bf4e8b23b2eb2fe5268b30782a62a5",
+      ".hybrid/checks/http-next.json": "1b65f93c57d9e4eb52ada14af63832f3ca610ab4",
+      ".hybrid/checks/list-layout.json": "15505a257e58ac98515cdaf5e06406fb9b62eda9",
+      ".hybrid/checks/lists.json": "5b1b041a2422ea3a4d39fb271f3af01388b446b8",
+      ".hybrid/checks/pages.json": "b8863a9b8b41d72a295b223299740775ed13bee7",
+      ".hybrid/checks/project-pages.json": "417ffa352dae8f88bfc1968156b4000bec9383d9",
+      ".hybrid/checks/project-web.json": "1a58908f6acd959de2fd5c859aaa3c8e99c3d49b",
+      ".hybrid/checks/projects.json": "9d361c17a4570f8b714962dea5ce78ccc71bfdbe",
+      ".hybrid/checks/schema.json": "87b1b886e0794118d75e230a1233549c8f434e81",
+      ".hybrid/checks/split.json": "7439e9faaa3236c1a004e44762dfe202f7aba556",
+      ".hybrid/checks/tasks.json": "801442f9233770916f94ce272fc661dfe16a1671",
+      ".hybrid/checks/web.json": "a1390db67ef8ea69e7bebc37862f3b5434da43ac",
+      "verification/m1.py": "124ba3c1c59f79d4f86ebe8bc9f07a51bc60f21a",
+      "verification/m2.py": "cdb6dead27c163dcea5b25275025244c4ea15a4e",
+      "verification/m3.py": "b4469f83476ce6852129180c7e0e9bc8b19fdcfc"
+    }
+  },
+  "positive_control": {
+    "commit": "887efe3553aa4a94049d91984562385ee5fe198e",
+    "tree": "d38364b2e038e5250e953eb04dc70ed5e6d93b48",
+    "source_blobs": {
+      "setgo_lists.py": "6b8d1203d9ea54459a0c4861cc00c1735d4c4f73",
+      "setgo_pages.py": "579bde44b8fdfa922ba9ca2d16f3b9b6e94c105e",
+      "setgo_project_pages.py": "4b2d1b4b8df6e5ad4236f8259198132b5888868a",
+      "setgo_projects.py": "45c6eb76ab9f9e700cc400170a98b261aff68721",
+      "setgo_split.py": "42b663d2a5010fd86708141afba5810d0bc0c207",
+      "setgo_store.py": "1daa66944bd728443b25560bfe2214d2a95a7591",
+      "setgo_tasks.py": "706bfb067a64185e6ce18a36c4a19332c38ff15f",
+      "setgo_web.py": "848ac8981ea988c43faae38dac47640677b1a510"
+    }
+  },
+  "groups": [
+    {
+      "id": "capture",
+      "fixture": ".hybrid/checks/capture.json",
+      "entrypoint": "verification/m1.py",
+      "cases": 4,
+      "group": "regression"
+    },
+    {
+      "id": "tasks",
+      "fixture": ".hybrid/checks/tasks.json",
+      "entrypoint": "verification/m1.py",
+      "cases": 5,
+      "group": "regression"
+    },
+    {
+      "id": "lists",
+      "fixture": ".hybrid/checks/lists.json",
+      "entrypoint": "verification/m1.py",
+      "cases": 3,
+      "group": "regression"
+    },
+    {
+      "id": "pages",
+      "fixture": ".hybrid/checks/pages.json",
+      "entrypoint": "verification/m1.py",
+      "cases": 3,
+      "group": "regression"
+    },
+    {
+      "id": "web",
+      "fixture": ".hybrid/checks/web.json",
+      "entrypoint": "verification/m1.py",
+      "cases": 5,
+      "group": "regression"
+    },
+    {
+      "id": "canonical-days",
+      "fixture": ".hybrid/checks/canonical-days.json",
+      "entrypoint": "verification/m2.py",
+      "cases": 2,
+      "group": "regression"
+    },
+    {
+      "id": "choices",
+      "fixture": ".hybrid/checks/choices.json",
+      "entrypoint": "verification/m2.py",
+      "cases": 5,
+      "group": "regression"
+    },
+    {
+      "id": "list-layout",
+      "fixture": ".hybrid/checks/list-layout.json",
+      "entrypoint": "verification/m2.py",
+      "cases": 3,
+      "group": "regression"
+    },
+    {
+      "id": "cards",
+      "fixture": ".hybrid/checks/cards.json",
+      "entrypoint": "verification/m2.py",
+      "cases": 3,
+      "group": "regression"
+    },
+    {
+      "id": "http-inputs",
+      "fixture": ".hybrid/checks/http-inputs.json",
+      "entrypoint": "verification/m2.py",
+      "cases": 3,
+      "group": "regression"
+    },
+    {
+      "id": "http-next",
+      "fixture": ".hybrid/checks/http-next.json",
+      "entrypoint": "verification/m2.py",
+      "cases": 4,
+      "group": "regression"
+    },
+    {
+      "id": "schema",
+      "fixture": ".hybrid/checks/schema.json",
+      "entrypoint": "verification/m3.py",
+      "cases": 3,
+      "group": "feature"
+    },
+    {
+      "id": "projects",
+      "fixture": ".hybrid/checks/projects.json",
+      "entrypoint": "verification/m3.py",
+      "cases": 4,
+      "group": "feature"
+    },
+    {
+      "id": "split",
+      "fixture": ".hybrid/checks/split.json",
+      "entrypoint": "verification/m3.py",
+      "cases": 4,
+      "group": "feature"
+    },
+    {
+      "id": "project-pages",
+      "fixture": ".hybrid/checks/project-pages.json",
+      "entrypoint": "verification/m3.py",
+      "cases": 4,
+      "group": "feature"
+    },
+    {
+      "id": "project-web",
+      "fixture": ".hybrid/checks/project-web.json",
+      "entrypoint": "verification/m3.py",
+      "cases": 5,
+      "group": "feature"
+    }
+  ],
+  "conditions": {
+    "A": [
+      "brief.md"
+    ],
+    "B": [
+      "brief.md",
+      "public-interface.md"
+    ]
+  },
+  "required_controls": {
+    "base_with_original_regressions": 40,
+    "positive_with_evaluation": 60,
+    "base_with_evaluation_must_fail": true
+  },
+  "score_totals": {
+    "regression": 40,
+    "feature": 20,
+    "all": 60
+  }
+}

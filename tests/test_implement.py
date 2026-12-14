@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 from hybrid_coder.implement import implement, read_record, status
 from hybrid_coder.live_worker import save_receipt
 from hybrid_coder.plan import diagnostic_excerpt, load_plan, prompt_for
-from hybrid_coder.plan_feedback import failure_pattern, source_location
+from hybrid_coder.plan_feedback import failure_pattern, repair_notes, source_location, trigger_notes
 from hybrid_coder.plan_git import publish_commit
 from hybrid_coder.plan_recovery import LEGACY_LIMITS, PRE_NOTES_GUIDE
 from hybrid_coder.project001 import sha
@@ -56,6 +56,18 @@ class FenceTests(unittest.TestCase):
 
 
 class DiagnosticTests(unittest.TestCase):
+    def test_trigger_notes_only_point_to_declared_fields(self):
+        design = "A parcel has phase (queued, held), and nullable shipped_at."
+        sql = "CREATE TRIGGER send AFTER UPDATE OF phase ON parcel WHEN NEW.phase = 'shipped'"
+        self.assertEqual(list(trigger_notes({"f.py": "print('shipped_at')"}, design)), [])
+        notes = " ".join(trigger_notes({"f.py": sql}, design))
+        self.assertIn("phase (queued, held)", notes)
+        self.assertNotIn("shipped_at", notes)
+        valid = sql.replace("'shipped'", "'held'")
+        self.assertNotIn("design lists", " ".join(trigger_notes({"f.py": valid}, design)))
+        context = {"other.py": sql, "editable.py": "pass"}
+        self.assertEqual(list(repair_notes({"observed": "AssertionError"}, context, ["editable.py"], design)), [])
+
     def test_unchanged_multiline_anchor_keeps_mixed_line_endings(self):
         original = b"a\r\nb\nc"
         self.assertEqual(replace_spans(original, replace("a\nb\nc", "a\nb\nc")["edits"]), original)
@@ -202,6 +214,65 @@ class ImplementTests(unittest.TestCase):
             self.assertIn("No source changed", worker.prompts[number])
             self.assertIn("task/result", worker.prompts[number])
         self.assertEqual(result["publication"]["attempts"], 1)
+
+    def test_rejected_anchors_preserve_three_checked_attempts_and_sql_repair_hints(self):
+        self.plan()
+        tools = self.checkout / "tools"
+        tools.mkdir()
+        (self.checkout / "design.md").write_text(
+            "Each parcel has phase (queued, held), nullable shipped_at and a reminder. "
+            "Clear the reminder on shipment. Keep it on ordinary changes.")
+        (tools / "say.py").write_text("sql = ''\n")
+        (tools / "probe.py").write_text(
+            "import sqlite3\nfrom say import sql\n"
+            "db = sqlite3.connect(':memory:')\ndb.executescript(sql)\n"
+            "db.execute(\"INSERT INTO parcel VALUES ('queued', NULL, 1)\")\n"
+            "db.execute(\"UPDATE parcel SET shipped_at = 'private-date'\")\n"
+            "assert db.execute('SELECT reminder FROM parcel').fetchone() == (0,), 'shipment'\n"
+            "print('ok')\n")
+        for group in ("task", "release"):
+            path = self.checkout / f".hybrid/checks/{group}.json"
+            path.write_text(path.read_text().replace("tools/say.py", "tools/probe.py"))
+        git(self.checkout, "add", ".")
+        git(self.checkout, "commit", "-m", "Exercise a date-only transition")
+        git(self.checkout, "push", "origin", "main")
+        trigger = ("sql = (\"CREATE TABLE parcel(phase TEXT, shipped_at TEXT, reminder INTEGER); \"\n"
+                   "       \"CREATE TRIGGER send AFTER UPDATE OF phase ON parcel \"\n"
+                   "       \"WHEN NEW.phase = 'shipped' \"\n"
+                   "       \"BEGIN UPDATE parcel SET reminder=0; END;\")")
+        worker = Worker(self.root, [
+            replace("missing", "unused"), replace("sql = ''", trigger),
+            replace("phase", "unused"), replace("reminder=0", "reminder = 0"),
+            {"kind": "edit", "documentation": "Clears the reminder on shipment.",
+             "edits": [replace("UPDATE OF phase", "UPDATE OF shipped_at")["edits"][0],
+                       replace("NEW.phase = 'shipped'", "OLD.shipped_at IS NULL AND NEW.shipped_at IS NOT NULL")["edits"][0]]},
+        ])
+        work, row = implement(self.checkout, "main", None, True, lambda: worker)
+        self.assertEqual(row["state"], "PUBLISHED")
+        self.assertEqual([a["status"] for a in row["attempts"]], ["rejected", "failed", "rejected", "failed", "passed"])
+        self.assertIn("no match", worker.prompts[1])
+        self.assertIn("multiple matches", worker.prompts[3])
+        for number in (1, 3):
+            self.assertFalse((work / f"attempt-{number:02d}/candidate").exists())
+        for prompt in worker.prompts[2:]:
+            self.assertIn("AssertionError", prompt)
+            self.assertIn("UPDATE OF fires only", prompt)
+            self.assertIn("design lists phase (queued, held)", prompt)
+            self.assertIn("shipped_at alone", prompt)
+            self.assertNotIn("private-date", prompt)
+            self.assertNotIn("SELECT reminder", prompt)
+        self.assertIn("2 consecutive checked candidates", worker.prompts[4])
+        self.assertIn("Implementation attempts left in this round: 1", worker.prompts[4])
+        self.assertEqual(row["publication"]["attempts"], 1)
+        self.assertEqual(implement(self.checkout, "main", None, True, self.unexpected_worker)[1], row)
+
+    def test_missing_anchors_exhaust_format_allowance_without_publishing(self):
+        base = self.plan()
+        worker = Worker(self.root, [create("tools/say.py", "print('bad')")] + [replace("missing", "ok")] * 3)
+        _, row = implement(self.checkout, "main", None, True, lambda: worker)
+        self.assertEqual((row["reason"], row["submissions"]), ("Formatting retry budget exhausted.", 4))
+        self.assertEqual(git(self.remote, "rev-parse", "main"), base)
+        self.assertNotIn("publication", row)
 
     def test_repeated_unchanged_edits_stop_without_publishing(self):
         base = self.plan()
@@ -668,6 +739,26 @@ class ImplementTests(unittest.TestCase):
         self.assertEqual(result["attempts"][0]["started_at"], saved["attempts"][0]["started_at"])
         self.assertEqual((result["state"], result["submissions"]), ("PUBLISHED", 1))
         self.assertIn("Earlier run", (work / "verified" / result["notes"]).read_text())
+
+    def test_verified_pr1_upgrade_publishes_without_rechecking_or_inference(self):
+        from hybrid_coder.plan_recovery import PR1_GUIDE
+        self.plan()
+        worker = Worker(self.root, [create("tools/say.py", "print('ok')")])
+        work, saved = implement(self.checkout, "main", None, False, lambda: worker)
+        self.assertEqual(saved["state"], "VERIFIED")
+        old = saved["binding"]
+        old["controller"]["plan.py"] = "previous-release"
+        old["response_sha256"] = PR1_GUIDE
+        digest = sha(json.dumps(old["controller"], sort_keys=True).encode())
+        with sqlite3.connect(work / "record.sqlite3") as db:
+            db.execute("UPDATE trial SET data=? WHERE id=1", (json.dumps(saved),))
+        with patch("hybrid_coder.plan_recovery.ANCHOR_CONTROLLER", digest), \
+                patch("hybrid_coder.plan.run_isolated", side_effect=AssertionError):
+            _, result = implement(self.checkout, "main", None, True, self.unexpected_worker)
+        self.assertEqual(result["commit"], saved["commit"])
+        self.assertEqual(result["upgrades"], [old])
+        self.assertEqual(result["state"], "PUBLISHED")
+        self.assertEqual(implement(self.checkout, "main", None, True, self.unexpected_worker)[1], result)
 
     def test_handoff_upgrade_keeps_interrupted_final_commit(self):
         self.plan()

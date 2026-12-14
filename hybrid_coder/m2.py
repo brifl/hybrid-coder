@@ -16,7 +16,7 @@ from .m2_profiles import CSV, CSV_VERIFIER, VIBE, expected_baseline, verify, wor
 from .plan_feedback import check_score, failure_pattern
 from .project001 import PROJECT, ROOT, VERIFIER, load_manifest, sha
 from .quality import QualityError, clean_text
-from .workspace import (ScopeError, UnchangedEdit, apply_edits, candidate_diff, decode_response, export_base,
+from .workspace import (InvalidAnchor, ScopeError, UnchangedEdit, apply_edits, candidate_diff, decode_response, export_base,
                         snapshot, tree_hash, unwrap_json)
 
 
@@ -155,6 +155,10 @@ def apply_reply(journal, attempt, directory, root, approved, allow_create, *, mi
     except WorkerError:
         raise
     except ValueError as exc:
+        if milestone_mode and isinstance(exc, InvalidAnchor):
+            reject(journal, attempt, "invalid edit anchor", exc.detail)
+            print(f"{exc.detail} No edit applied. Using the formatting retry budget.", flush=True)
+            return
         if milestone_mode and isinstance(exc, UnchangedEdit):
             reject(journal, attempt, "unchanged edit",
                    "No source changed. Return only edits where after actually differs from before.")
@@ -192,7 +196,8 @@ def advance(journal, root, profile, tasks, worker, seed, limits, lease):
 
 def format_failure(attempt):
     return (attempt["status"] == "rejected"
-            and attempt["feedback"]["case"] in ("invalid completion", "invalid edit response", "unchanged edit"))
+            and attempt["feedback"]["case"] in ("invalid completion", "invalid edit response",
+                                                "invalid edit anchor", "unchanged edit"))
 
 
 def repair_feedback(attempts, diagnostics, remaining):
@@ -240,7 +245,7 @@ def task_window(record, task_id):
 
 
 def advance_tasks(journal, root, tasks, worker, seed, limits, lease, prompt_for, checks_for, *,
-                  allow_create, started_at=None, initial_feedback=None, on_verified=None):
+                  allow_create, started_at=None, initial_feedback=None, on_verified=None, local=None):
     record = journal.data
     if record["state"] == "BLOCKED":
         return
@@ -252,6 +257,8 @@ def advance_tasks(journal, root, tasks, worker, seed, limits, lease, prompt_for,
         if started_at is not None:
             started = started_at
         deadline = (started if started is not None else time.time()) + limits["elapsed_seconds"]
+        if local:
+            deadline = local.begin_task(task)
         maximum = limits["candidate_submissions"]
         while True:
             last = for_task[-1] if for_task else None
@@ -275,34 +282,40 @@ def advance_tasks(journal, root, tasks, worker, seed, limits, lease, prompt_for,
                 if last and formatting is not None:
                     feedback = repair_feedback(for_task, record.get("repair_diagnostics", {}), remaining)
                 prompt = prompt_for(task, source, feedback)
-                if len(prompt.encode()) > MAX_PROMPT_BYTES:
+                if not local and len(prompt.encode()) > MAX_PROMPT_BYTES:
                     journal.block("input_limit", "Prompt exceeded the local input size limit.")
                     return
                 number = len(record["attempts"]) + 1
-                directory = root / f"attempt-{number:02d}"
-                active_worker = worker()
-                available = deadline - time.time()
-                if available <= 0:
-                    journal.block("trial_timeout", "Time budget expired before generation.")
-                    return
-                options = generation_options(active_worker, record["attempts"], bool(last)) if formatting is not None else {}
-                directory.mkdir(mode=0o700, exist_ok=True)
-                artifact(directory / "prompt.txt", prompt.encode())
-                last = {"number": number, "task": task.id, "status": "reserved", "started_at": time.time(),
-                        "source": str(source.relative_to(root)), "source_sha256": digest, "prompt_sha256": sha(prompt.encode()),
-                        "prompt_bytes": len(prompt.encode()),
-                        **options}
-                record["attempts"].append(last)
-                for_task.append(last)
-                record.update(state="RUNNING", submissions=len(record["attempts"]))
-                journal.save()
-                label = "model call" if formatting is not None else "submission"
-                mode = " · requesting JSON with thinking off" if options.get("direct_json") else ""
-                print(f"Generating {root.name}/{task.id} {label} {len(for_task)}{mode}", flush=True)
-                active_worker.generate(prompt, seed, directory / "reply.json", min(180, available), lease, **options)
+                if local:
+                    last = local.submit(task, number, prompt, source, digest, bool(last))
+                    for_task.append(last)
+                else:
+                    directory = root / f"attempt-{number:02d}"
+                    active_worker = worker()
+                    available = deadline - time.time()
+                    if available <= 0:
+                        journal.block("trial_timeout", "Time budget expired before generation.")
+                        return
+                    options = generation_options(active_worker, record["attempts"], bool(last)) if formatting is not None else {}
+                    directory.mkdir(mode=0o700, exist_ok=True)
+                    artifact(directory / "prompt.txt", prompt.encode())
+                    last = {"number": number, "task": task.id, "status": "reserved", "started_at": time.time(),
+                            "source": str(source.relative_to(root)), "source_sha256": digest, "prompt_sha256": sha(prompt.encode()),
+                            "prompt_bytes": len(prompt.encode()),
+                            **options}
+                    record["attempts"].append(last)
+                    for_task.append(last)
+                    record.update(state="RUNNING", submissions=len(record["attempts"]))
+                    journal.save()
+                    label = "model call" if formatting is not None else "submission"
+                    mode = " · requesting JSON with thinking off" if options.get("direct_json") else ""
+                    print(f"Generating {root.name}/{task.id} {label} {len(for_task)}{mode}", flush=True)
+                    active_worker.generate(prompt, seed, directory / "reply.json", min(180, available), lease, **options)
 
             directory = root / f"attempt-{last['number']:02d}"
             if last["status"] == "reserved":
+                if local:
+                    local.reconcile(last)
                 apply_reply(journal, last, directory, root, task.write_paths, allow_create,
                             milestone_mode=formatting is not None)
                 if record["state"] == "BLOCKED":
@@ -326,6 +339,8 @@ def advance_tasks(journal, root, tasks, worker, seed, limits, lease, prompt_for,
                     if pattern := failure_pattern(for_task):
                         print(pattern, flush=True)
                 continue
+            if local:
+                record.pop("active_task", None)
             last.update(status="passed", ended_at=time.time())
             finished.append(task.id)
             if len(finished) == len(tasks):

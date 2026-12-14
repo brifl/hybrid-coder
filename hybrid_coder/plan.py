@@ -126,7 +126,11 @@ def fixture(base, relative):
     path = path_name(relative)
     if not path.startswith(".hybrid/checks/"):
         raise ValueError("Trusted CLI fixtures must be under .hybrid/checks/.")
-    spec = fields(parse_json(read_pinned(base, path), path), "entrypoint cases")
+    return cli_fixture(parse_json(read_pinned(base, path), path))
+
+
+def cli_fixture(spec):
+    fields(spec, "entrypoint cases")
     entry = path_name(spec["entrypoint"])
     if entry.split("/")[0].casefold() == ".hybrid" or not entry.endswith(".py"):
         raise ValueError("Choose a Python file outside the plan directory for the CLI check.")
@@ -236,9 +240,11 @@ def prompt_for(plan, task, source, feedback):
     if feedback:
         # Hints must never crowd out the current source, failure or edit rules.
         room = min(1400, MAX_PROMPT_BYTES - len("\n\n".join(parts).encode()))
-        notes = list(repair_notes(feedback, sources))
+        if room <= 0:
+            return "\n\n".join(parts)
+        notes = list(repair_notes(feedback, sources, task.write_paths, "\n".join(plan.design.values())))
         paths = [p for p in task.write_paths if p.endswith(".py") and (source / p).is_file()]
-        if room > 0 and paths and (feedback.get("pattern") or "TypeError:" in feedback["observed"]):
+        if paths and (feedback.get("pattern") or "TypeError:" in feedback["observed"]):
             code, output, _ = run_isolated(source, VERIFIER, ["--inspect", *paths], 2, hide_plan=True)
             if code == 0:
                 notes.extend(output.decode(errors="replace").splitlines())
@@ -293,7 +299,7 @@ def validate_receipt(group, profile, digest, result, *, partial=False):
         raise ValueError(f"Incomplete or inconsistent result for {group}.")
 
 
-def run_checks(journal, plan, target, digest, groups, results, deadline):
+def run_checks(journal, plan, target, digest, groups, results, deadline, *, view=None):
     index = len(journal.data.get("tasks_done", []))
     task = plan.tasks[index] if index < len(plan.tasks) else None
     allowed = (*task.context, *task.write_paths) if task else ()
@@ -319,8 +325,17 @@ def run_checks(journal, plan, target, digest, groups, results, deadline):
             if remaining <= 0:
                 journal.block("check_deadline", f"Round deadline expired before {name}.")
                 return False
-            exit_code, stdout, stderr = run_isolated(target, VERIFIER, [profile["entrypoint"], *case["args"]],
-                                                     min(10, remaining), input_data=case["stdin"].encode(), hide_plan=True)
+            started = time.monotonic()
+            if "program" in case:
+                from .brief_tests import run_program
+                exit_code, stdout, stderr = run_program(view or target, case, min(10, remaining))
+            else:
+                entry = case.get("entrypoint", profile["entrypoint"])
+                exit_code, stdout, stderr = run_isolated(view or target, VERIFIER, [entry, *case["args"]],
+                                                         min(10, remaining), input_data=case["stdin"].encode(), hide_plan=True)
+            if journal.data.get("binding", {}).get("mode") == "brief":
+                row = journal.data
+                row["verifier_seconds"] = row.get("verifier_seconds", 0) + time.monotonic() - started
             if exit_code is None:
                 if remaining < 10:
                     journal.block("check_deadline", f"Round deadline expired during {name}.")
@@ -334,6 +349,8 @@ def run_checks(journal, plan, target, digest, groups, results, deadline):
                 failure = {"case": f"{group}/{case['id']} with args {case['args']!r} and stdin {case['stdin'][:200]!r}",
                            "expected": f"exit {case['exit']}, stdout {case['stdout'][:220]!r}, stderr {case['stderr'][:220]!r}",
                            "observed": f"exit {exit_code}, stdout {stdout[:220]!r}, stderr {diagnostic_excerpt(stderr)!r}"}
+                if "program" in case and exit_code == 0:
+                    failure["harness_output"] = True
                 if location := source_location(stderr, allowed):
                     failure["location"] = location
                 failures.append(failure)

@@ -101,7 +101,8 @@ class Parser(argparse.ArgumentParser):
 def main():
     parser = Parser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("smoke", help="Run the two-task example with the configured model and a fresh local Git remote.")
+    smoke_command = commands.add_parser("smoke", help="Run the two-task example with the configured model and a fresh local Git remote.")
+    smoke_command.add_argument("--brief", action="store_true", help="Plan and test the duration brief locally.")
     run = commands.add_parser("run", help="Start or resume one trial.")
     run.add_argument("--run-dir", required=True, type=Path)
     run.add_argument("--condition", choices=("ordinary", "guided"), default="ordinary")
@@ -116,6 +117,13 @@ def main():
     decisions = commands.add_parser("review", help="Record independent accept/reject decisions for blinded diffs.")
     decisions.add_argument("--run-root", required=True, type=Path)
     decisions.add_argument("--decisions", required=True, type=Path)
+    benchmark = commands.add_parser("replay", help="Run blind Project 003 controls, local development and scoring.")
+    benchmark.add_argument("benchmark", choices=["setgo-m3"])
+    benchmark.add_argument("--source-repo", type=Path, required=True)
+    benchmark.add_argument("--run-root", type=Path, required=True)
+    profile = commands.add_parser("profile", help="Create a targeted local Python brief profile from the target checkout.")
+    profile.add_argument("--branch", default="main")
+    profile.add_argument("--pattern", default="*.py", help="One Python pattern, e.g. src/app_*.py")
     planned = commands.add_parser("implement", help="Implement a pinned plan from the target checkout's origin.")
     planned.add_argument("--branch", required=True, help="Select one remote branch explicitly.")
     planned.add_argument("--milestone", help="Select or resume the named plan milestone.")
@@ -125,6 +133,7 @@ def main():
     saved = commands.add_parser("status", help="Read saved milestone progress and recovery guidance.")
     saved.add_argument("--branch", required=True, help="Select the target branch.")
     saved.add_argument("--milestone", help="Show the named saved milestone instead of the most recent one.")
+    saved.add_argument("--effort", type=Path, help="Optional local JSON counts of frontier outputs and operator time.")
     starter = commands.add_parser("start", help="Update checkouts and launch the target plan using .env defaults.")
     mode = starter.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true",
@@ -137,9 +146,16 @@ def main():
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, interrupt)
     try:
+        if args.command == "replay":
+            from .replay import replay
+            return replay(args.source_repo, args.run_root)
+        if args.command == "profile":
+            from .brief import create_profile
+            print("Review scope and independent coverage in", create_profile(Path.cwd(), args.branch, pattern=args.pattern))
+            return 0
         if args.command == "smoke":
             from .smoke import smoke
-            return smoke()
+            return smoke(args.brief)
         if args.command == "start":
             from .start import start
             if not args.repo_url and not args.check:
@@ -149,7 +165,7 @@ def main():
             return show_outcome(*implement(Path.cwd(), args.branch, args.milestone, args.push,
                                            retry_blocked=args.retry_blocked))
         if args.command == "status":
-            return status(Path.cwd(), args.branch, args.milestone)
+            return status(Path.cwd(), args.branch, args.milestone, effort=args.effort)
         if args.command == "live-eval":
             return evaluate(args.source_repo, args.run_root, args.continue_config, args.no_seed)
         if args.command == "review":

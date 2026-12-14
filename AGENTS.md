@@ -26,4 +26,4 @@ For local execution and editor work, use the [VS Code design](docs/vscode-local-
 
 ## Current starting point
 
-The plan-to-push CLI runs committed Python milestones. Use `./hybrid-coder-start.sh --check REPO_URL` to validate setup without launching a milestone. Omitting `--check` authorizes a push when the review policy and verification permit it. Keep the M1 offline baseline and M2 evaluation reproducible.
+The plan-to-push CLI runs committed Python milestones. A pinned [.hybrid/brief.md](docs/brief-mode.md) selects the local planning pilot under a workstation profile. Without a brief, keep the existing detailed-plan path. Preserve private worker packs and keep [Project 003 controls](projects/003-setgo-replay/README.md) outside model context. Use `./hybrid-coder-start.sh --check REPO_URL` to validate setup without launching a milestone. Omitting `--check` authorizes a push when the review policy and verification permit it. Keep the M1 offline baseline and M2 evaluation reproducible.

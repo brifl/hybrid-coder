@@ -37,6 +37,8 @@ After the controlled comparison, let a VS Code task launch a routine target proj
 
 ## M3 · Validate the economics
 
+The [brief mode](brief-mode.md) pilot is implemented. See [measured WSL evidence](brief-evidence.md). Follow the [implementation checkpoints](brief-mode-build.md) and [Project 003](../projects/003-setgo-replay/README.md). Measure the frontier work displaced by local planning, test authoring and review. Preserve the detailed-plan runner as the control and fallback. A SetGo replay alone does not finish the broader economics evaluation.
+
 Try representative Python and TypeScript tasks, including one involving two modules and one requiring worker-written tests. Compare ordinary local, guided local and direct full Codex work against the same frozen criteria. Count planning and review overhead. Use a fresh task for final evaluation after changing prompts.
 
 **Exit test.** Identify which task classes save frontier usage without unacceptable human rework or quality loss. Keep harder classes with the frontier model. If guidance costs as much as solving a class directly, simplify the workflow or stop delegating that class.

@@ -1,5 +1,15 @@
 # Frontier LLM · prepare a project for Hybrid Coder
 
+## Choose the input
+
+For an operator-approved, narrow Python feature, use [the brief template](../examples/brief-milestone/.hybrid/brief.md) and [planning prompt](brief-mode.md#frontier-prompt). Read the previous implementation note first. Commit one UTF-8 `.hybrid/brief.md` on the agreed branch, within 12 KiB. Use a fresh milestone ID. Write `Baseline: none` only when there is no detailed plan. Otherwise name the exact distinct v1 milestone and preserve its green regressions. Include observable acceptance lines in sequence starting at A1. State compatibility-critical public names and edge cases. Offer compact independent CLI examples when the operator approves them. Leave decomposition, development tests, implementation and repair to Qwen.
+
+Hand back the ID, branch, remaining decisions, coverage gaps and one operator command. Ask the human to review the [local policy](brief-mode.md#workstation-profile) once. Never expand it on behalf of a brief. At review, compare outcomes to independent evidence. Qwen tests and a clean local review alone cannot authorize publication. Record preparation, correction and review time and tokens separately if known.
+
+For migrations, compatibility-sensitive projects or an unsupported scope, use the detailed instructions below. Archive the active brief and commit a fresh v1 ID to return to detailed mode. Never launch a real target without authorization.
+
+## Detailed plan workflow
+
 **Your job is to make the next task unambiguous for a fresh local coder.** Correct the target project's design, plan and independent checks within the human's scope. Leave application code for the local coder. Stop before launching the milestone. The normal launch authorizes a push.
 
 You can do the document review from this file and the target files alone. If you cannot run commands in the human's WSL environment, label the workstation and remote checks **unverified**. Never request the contents of `.env`, tokens, provider replies or private run databases.
@@ -20,6 +30,8 @@ Update human-facing milestone status when preparing the next plan. Link to the i
 4. Walk each task in order using only those inputs. Could a coder implement the task and understand a failing check without guessing or reading another file? Include missing source in `context`. Keep secrets, check fixtures, reference answers and setup instructions out of model inputs.
 
 For an integration task, describe the caller's side of the interface. Specify which callback receives which arguments, what the function returns, and how error paths behave. For example, a WSGI application calls `start_response(status, headers)` and returns an iterable of bytes, including on redirects and errors. Give a failing assertion enough public context to identify the operation, such as the request method and route. Leave out private inputs, large payloads and verifier source.
+
+For a database trigger, describe which columns the writer actually updates for each event. For example, a parcel can have `phase` (queued, held) and a nullable `shipped_at`. Shipment sets `shipped_at` while `phase` stays unchanged. Specify what happens on reversal, unrelated edits and combined updates. Include the writer in read-only task context when its implementation is needed. Exercise single-column changes separately so that a combined update cannot mask a missing trigger condition.
 
 ## 2. Make the target commit runnable
 
